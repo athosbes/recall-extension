@@ -1,25 +1,32 @@
-import { ExternalLink, Camera, Pencil, Trash2 } from "lucide-react";
+import { ExternalLink, Camera, Link2, Link2Off, Pencil, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { Collection, MemoryResource } from "@/types/memory";
+import type { RelatedResource } from "@/lib/relatedness";
 import { relativeTime } from "@/lib/capture";
 
 interface ResourceCardProps {
   resource: MemoryResource;
   collections: Collection[];
   matchedFields?: string[];
+  /** Other saved pages on the same subject, strongest first. */
+  related?: RelatedResource[];
   onOpen: (resource: MemoryResource) => void;
   onEdit: (resource: MemoryResource) => void;
   onDelete: (resource: MemoryResource) => void;
+  /** Persist or drop a hand-made link between two resources. */
+  onToggleLink?: (resource: MemoryResource, other: MemoryResource, linked: boolean) => void;
 }
 
 export function ResourceCard({
   resource,
   collections,
   matchedFields,
+  related,
   onOpen,
   onEdit,
   onDelete,
+  onToggleLink,
 }: ResourceCardProps) {
   const memberships = collections.filter((collection) => resource.collectionIds.includes(collection.id));
 
@@ -93,6 +100,47 @@ export function ResourceCard({
       {resource.screenshot && (
         <div className="mb-3 overflow-hidden rounded-lg border border-[#c9d3c3] bg-white">
           <img src={resource.screenshot} className="h-auto max-h-64 w-full object-contain" alt="" />
+        </div>
+      )}
+
+      {related && related.length > 0 && (
+        <div className="mb-3 border-t border-dashed border-[#c9d3c3] pt-3">
+          <div className="mb-2 text-[10px] font-black uppercase tracking-widest text-[#7a8c7b]">
+            Related in your library
+          </div>
+          <ul className="space-y-1.5">
+            {related.map((entry) => (
+              <li key={entry.resource.id} className="flex items-start gap-2 text-xs">
+                <button
+                  type="button"
+                  className="min-w-0 flex-1 truncate text-left text-[#597c62] hover:text-[#D85A3E] hover:underline"
+                  onClick={() => onOpen(entry.resource)}
+                  title={entry.resource.name}
+                >
+                  {entry.resource.name}
+                </button>
+                {/* The reason is the point: a score alone tells you nothing. A
+                    link you made by hand says so even when the two pages share
+                    no vocabulary at all — which is exactly when it is worth saying. */}
+                {(entry.confirmed || entry.sharedTerms.length > 0) && (
+                  <span className="shrink-0 text-[10px] text-[#7a8c7b]">
+                    {entry.confirmed ? "linked by you" : `both: ${entry.sharedTerms.slice(0, 2).join(", ")}`}
+                  </span>
+                )}
+                {onToggleLink && (
+                  <button
+                    type="button"
+                    aria-label={entry.confirmed ? "Remove this link" : "Keep this link"}
+                    title={entry.confirmed ? "Remove this link" : "Keep this link"}
+                    className="shrink-0 text-[#7a8c7b] opacity-0 transition-opacity hover:text-[#597c62] group-hover:opacity-100"
+                    onClick={() => onToggleLink(resource, entry.resource, !entry.confirmed)}
+                  >
+                    {entry.confirmed ? <Link2Off size={12} /> : <Link2 size={12} />}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

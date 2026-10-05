@@ -62,6 +62,7 @@ branch.
 | Storage, migrations, dedup                | `client/src/lib/memory.ts`                                                 |
 | URL canonicalisation (the dedup key)      | `client/src/lib/url.ts`                                                    |
 | Search ranking                            | `client/src/lib/retrieval.ts`                                              |
+| Correlation, subjects, suggestions        | `client/src/lib/relatedness.ts`                                            |
 | Embeddings and the on-device AI seam      | `client/src/lib/ai.ts`                                                     |
 | Service worker: badge, menus, screenshots | `client/src/background/index.ts`                                           |
 | Page metadata reader                      | `client/public/content.js` (plain JS — it is injected as a classic script) |

@@ -4,8 +4,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { EditResourceDialog } from "@/components/EditResourceDialog";
 import { useMemoryLibrary } from "@/hooks/useMemoryLibrary";
-import { repository } from "@/lib/memory";
-import type { MemoryResource } from "@/types/memory";
+import { createId, repository } from "@/lib/memory";
+import type { MemoryRelationship, MemoryResource } from "@/types/memory";
 import { LibraryView } from "@/pages/LibraryView";
 import { SearchView } from "@/pages/SearchView";
 import { SettingsView } from "@/pages/SettingsView";
@@ -13,7 +13,8 @@ import { SettingsView } from "@/pages/SettingsView";
 type Tab = "library" | "search" | "settings";
 
 export default function Dashboard() {
-  const { resources, collections, loading, error, reload } = useMemoryLibrary();
+  const { resources, collections, relationships, corpus, confirmedLinks, loading, error, reload } =
+    useMemoryLibrary();
   const [tab, setTab] = useState<Tab>("library");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<MemoryResource | undefined>();
@@ -63,6 +64,42 @@ export default function Dashboard() {
       toast.error("Could not remove that resource.");
     }
   }, []);
+
+  /**
+   * Confirms or drops a link between two resources. A suggestion Recall made is
+   * a guess; once you keep it, it becomes part of the library and outranks
+   * every guess from then on.
+   */
+  const toggleLink = useCallback(
+    async (resource: MemoryResource, other: MemoryResource, linked: boolean) => {
+      try {
+        if (linked) {
+          await repository.putRelationship({
+            id: createId("rel"),
+            sourceId: resource.id,
+            targetId: other.id,
+            type: "related_to",
+            createdAt: new Date().toISOString(),
+          } satisfies MemoryRelationship);
+          toast.success(`Linked to “${other.name}”`);
+          return;
+        }
+
+        // Links are undirected, so drop whichever direction was stored.
+        const existing = relationships.filter(
+          (relationship) =>
+            (relationship.sourceId === resource.id && relationship.targetId === other.id) ||
+            (relationship.sourceId === other.id && relationship.targetId === resource.id),
+        );
+        await Promise.all(existing.map((relationship) => repository.deleteRelationship(relationship.id)));
+        await reload();
+        toast.success("Link removed");
+      } catch {
+        toast.error("Could not change that link.");
+      }
+    },
+    [relationships, reload],
+  );
 
   const saveResource = useCallback(async (resource: MemoryResource) => {
     try {
@@ -124,6 +161,9 @@ export default function Dashboard() {
           <LibraryView
             resources={resources}
             collections={collections}
+            corpus={corpus}
+            confirmedLinks={confirmedLinks}
+            onToggleLink={toggleLink}
             loading={loading}
             onOpen={openResource}
             onEdit={setEditing}

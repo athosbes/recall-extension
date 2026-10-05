@@ -28,6 +28,13 @@ That is why `client/src/lib/retrieval.ts` leads with weighted lexical matching a
 name, tags, concepts, description, notes and URL, and lets the vector only break ties
 between results that already score alike. Search stays honest about what it is.
 
+For the same reason, `client/src/lib/relatedness.ts` — which correlates saved pages,
+derives subjects and suggests tags — does not touch these vectors at all. It builds an
+IDF-weighted term index over your library instead. That is both a sharper signal at this
+scale and, more importantly, explainable: it can name the terms two pages share. A real
+embedder should be added _alongside_ it, catching pages that share a subject without
+sharing vocabulary, while term overlap keeps supplying the reason a human can read.
+
 Embeddings are written once, by `putResource`, and keyed by a hash of the text they
 came from (`embeddingInputHash`), so editing a note recomputes exactly one vector and
 nothing else.
@@ -66,6 +73,9 @@ Constraints that shape how it must be added:
   already exists on `MemoryResource` to record which provider produced each vector.
 - Raise `semanticScore`'s weight in `retrieval.ts` only when the active provider is a
   real model.
+- In `relatedness.ts`, blend vector similarity into `relatedTo` as an additional
+  candidate source, keeping the shared-term explanation for whatever the terms do cover
+  and falling back to "related by meaning" only where they do not.
 
 ## Alternatives considered
 

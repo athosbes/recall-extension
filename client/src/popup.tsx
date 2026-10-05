@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { repository } from "@/lib/memory";
 import { buildResourceDraft, downloadJson, readPageMetadata, relativeTime } from "@/lib/capture";
@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TagInput } from "@/components/TagInput";
+import { buildCorpus, suggestCollection, suggestTags } from "@/lib/relatedness";
 import {
   AlertCircle,
   Camera,
@@ -45,6 +46,7 @@ function Popup() {
   const [capturing, setCapturing] = useState(false);
   const [tab, setTab] = useState<chrome.tabs.Tab | undefined>();
   const [collections, setCollections] = useState<Collection[]>([]);
+  const [library, setLibrary] = useState<MemoryResource[]>([]);
   const [draft, setDraft] = useState<MemoryResource | undefined>();
   /** The record already in the library for this URL, when there is one. */
   const [existing, setExisting] = useState<MemoryResource | undefined>();
@@ -65,7 +67,12 @@ function Popup() {
         const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
         setTab(activeTab);
         void repository.requestPersistence();
-        setCollections(await repository.listCollections());
+        const [savedCollections, savedResources] = await Promise.all([
+          repository.listCollections(),
+          repository.listResources(),
+        ]);
+        setCollections(savedCollections);
+        setLibrary(savedResources);
 
         // Is this page already saved? That decision drives the whole popup.
         const saved = activeTab?.url ? await repository.findByUrl(activeTab.url) : undefined;
@@ -96,6 +103,24 @@ function Popup() {
     }
     void initialise();
   }, []);
+
+  // The corpus only changes when the library does, so keep it out of the
+  // per-keystroke path.
+  const corpus = useMemo(() => buildCorpus(library), [library]);
+
+  // Keyed on the subject signature rather than every field, so typing a long
+  // note does not re-rank suggestions under the cursor.
+  const suggestedTags = useMemo(() => {
+    if (!draft || existing) return [];
+    return suggestTags(draft, library, corpus, { limit: 4 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [corpus, library, existing, draft?.name, draft?.tags.join(",")]);
+
+  const suggestedCollection = useMemo(() => {
+    if (!draft || existing || draft.collectionIds.length) return undefined;
+    return suggestCollection(draft, library, collections, corpus);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [corpus, library, collections, existing, draft?.name, draft?.collectionIds.length]);
 
   const persist = async (resource: MemoryResource, message: string) => {
     setSaving(true);
@@ -230,6 +255,21 @@ function Popup() {
         <div className="space-y-2">
           <Label>Tags</Label>
           <TagInput value={draft.tags} onChange={(tags) => update({ tags })} />
+          {suggestedTags.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-[10px] uppercase tracking-widest text-[#7a8c7b]">From similar saves</span>
+              {suggestedTags.map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => update({ tags: [...draft.tags, tag] })}
+                  className="rounded-full border border-dashed border-[#c9d3c3] px-2 py-0.5 text-xs text-[#597c62] transition-colors hover:border-[#597c62] hover:bg-[#ecf3e9]"
+                >
+                  + {tag}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {collections.length > 0 && (
@@ -251,6 +291,15 @@ function Popup() {
                 ))}
               </SelectContent>
             </Select>
+            {suggestedCollection && (
+              <button
+                type="button"
+                onClick={() => update({ collectionIds: [suggestedCollection.collection.id] })}
+                className="text-[11px] text-[#597c62] underline decoration-dotted hover:text-[#D85A3E]"
+              >
+                Looks like “{suggestedCollection.collection.name}” — add it?
+              </button>
+            )}
           </div>
         )}
 

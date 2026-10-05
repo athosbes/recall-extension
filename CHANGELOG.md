@@ -23,6 +23,16 @@ First open-source release.
 - **Collections.** Group related pages; a page can belong to several. Deleting a
   collection keeps its pages.
 - **Editable tags** in the capture popup.
+- **Correlation between saved pages and the subjects running through them.** Each
+  resource in the library lists the other pages on the same subject, with the reason
+  spelled out ("both: indexeddb, migration") rather than an opaque score. A suggestion
+  you keep becomes a stored link that outranks every guess from then on.
+- **Tag and collection suggestions at capture time**, taken from the pages the new one
+  most resembles — so the fifth page about a subject is offered the vocabulary you chose
+  for the first four instead of a fresh synonym nobody will search for.
+- **Emergent subjects.** The library shows the terms running through what you saved,
+  derived from the corpus rather than from the tags you typed, and each one filters the
+  view. Host names are excluded: where a page lives is not what it is about.
 - CI on every pull request, and releases that take their version from the git tag.
 
 ### Changed
@@ -46,7 +56,9 @@ First open-source release.
   rejects.
 - The dashboard no longer crashes on records saved without a `source` field.
 - The backup reminder notification now appears; it referenced an SVG icon that Chrome
-  could not load.
+  could not load. Clicking it also does something: notifications are created with
+  explicit ids and handled by `chrome.notifications.onClicked`, so the reminder opens
+  the backup settings instead of dismissing silently.
 - "Search Recall for …" in the context menu now actually runs the search.
 - Fixed `Math.abs` called with two arguments in the screenshot selection code.
 - Fixed the packaging error message printing its own source text instead of the

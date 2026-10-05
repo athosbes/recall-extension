@@ -29,6 +29,14 @@ Everything lives in your browser's IndexedDB. No account, no server, no network 
   notes, URL, collection. Deleting offers an undo.
 - **Search that reads more than the title.** Matches names, tags, notes, concepts,
   descriptions and addresses, and tells you which field matched.
+- **Correlation, with the reason shown.** Every saved page lists the others on the same
+  subject and says why — "both: indexeddb, migration", not "similarity 0.71". Keep a
+  suggestion and it becomes a stored link that ranks above every guess. At capture time
+  the same machinery offers the tags and the collection you already used for that
+  subject, which is what keeps a library coherent as it grows.
+- **Subjects you did not have to name.** The library surfaces the terms running through
+  what you saved — weighted so a word used once and a word used everywhere both stay
+  out — and each one filters the view.
 - **Collections.** Group related pages; a page can sit in several.
 - **Backup and restore.** Export the whole library as JSON. Restoring merges by page
   address, so bringing a backup back never leaves you with two copies of a page you
@@ -167,8 +175,11 @@ section.
 - On-device embeddings via [Google AI Edge LiteRT-LM](https://ai.google.dev/edge),
   behind an opt-in setting with the model downloaded on demand — see
   [docs/local-ai.md](docs/local-ai.md). The `AIProvider` interface is already the
-  extension point; nothing is bundled, so the extension stays small.
-- Relationships between saved pages ("alternative to", "used with").
+  extension point; nothing is bundled, so the extension stays small. It should
+  complement today's term-based correlation, not replace it: a model catches pages that
+  share a subject without sharing words, while term overlap supplies the explanation.
+- Typed relationships beyond "related to" ("alternative to", "used with"), and a way to
+  link two pages Recall never thought to suggest.
 - Optional end-to-end encrypted sync, for people who want their library on more than
   one machine.
 - Firefox support (the code is close; the manifest and packaging are not).

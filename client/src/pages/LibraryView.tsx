@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
-import { FolderPlus, Loader2, Plus, Trash2 } from "lucide-react";
+import { FolderPlus, Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ResourceCard } from "@/components/ResourceCard";
 import { createId, repository, sortResources } from "@/lib/memory";
+import { deriveTopics, relatedTo, type Corpus } from "@/lib/relatedness";
 import type { Collection, MemoryResource, ResourceType, SortOrder } from "@/types/memory";
 
 const PAGE_SIZE = 25;
@@ -22,20 +23,27 @@ const TYPES: ResourceType[] = ["page", "documentation", "tool", "script", "docum
 interface LibraryViewProps {
   resources: MemoryResource[];
   collections: Collection[];
+  corpus: Corpus;
+  /** resource id → ids you linked it to by hand. */
+  confirmedLinks: Map<string, Set<string>>;
   loading: boolean;
   onOpen: (resource: MemoryResource) => void;
   onEdit: (resource: MemoryResource) => void;
   onDelete: (resource: MemoryResource) => void;
+  onToggleLink: (resource: MemoryResource, other: MemoryResource, linked: boolean) => void;
   onSearch: (query: string) => void;
 }
 
 export function LibraryView({
   resources,
   collections,
+  corpus,
+  confirmedLinks,
   loading,
   onOpen,
   onEdit,
   onDelete,
+  onToggleLink,
   onSearch,
 }: LibraryViewProps) {
   const [sort, setSort] = useState<SortOrder>("recent");
@@ -43,6 +51,7 @@ export function LibraryView({
   const [type, setType] = useState("all");
   const [tag, setTag] = useState("all");
   const [domain, setDomain] = useState("all");
+  const [topic, setTopic] = useState("all");
   const [visible, setVisible] = useState(PAGE_SIZE);
   const [newCollection, setNewCollection] = useState("");
 
@@ -56,18 +65,39 @@ export function LibraryView({
     [resources],
   );
 
+  const topics = useMemo(() => deriveTopics(resources, corpus, { limit: 10 }), [resources, corpus]);
+
+  const topicMembers = useMemo(
+    () => new Set(topics.find((entry) => entry.term === topic)?.resourceIds ?? []),
+    [topics, topic],
+  );
+
   const filtered = useMemo(() => {
     const rows = resources.filter((resource) => {
       if (collectionId !== "all" && !resource.collectionIds.includes(collectionId)) return false;
       if (type !== "all" && resource.type !== type) return false;
       if (tag !== "all" && !resource.tags.includes(tag)) return false;
       if (domain !== "all" && resource.source?.domain !== domain) return false;
+      if (topic !== "all" && !topicMembers.has(resource.id)) return false;
       return true;
     });
     return sortResources(rows, sort);
-  }, [resources, collectionId, type, tag, domain, sort]);
+  }, [resources, collectionId, type, tag, domain, sort, topic, topicMembers]);
 
   const page = filtered.slice(0, visible);
+
+  // Only the cards actually on screen are correlated, so a long library does
+  // not pay for neighbours nobody is looking at.
+  const relatedByResource = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof relatedTo>>();
+    for (const resource of page) {
+      map.set(
+        resource.id,
+        relatedTo(resource, resources, corpus, { confirmedIds: confirmedLinks.get(resource.id) }),
+      );
+    }
+    return map;
+  }, [page, resources, corpus, confirmedLinks]);
 
   const addCollection = async () => {
     const name = newCollection.trim();
@@ -162,6 +192,43 @@ export function LibraryView({
         </div>
       </section>
 
+      {topics.length > 0 && (
+        <section className="mb-8 rounded-xl border border-[#c9d3c3] bg-[#ecf3e9]/30 p-4">
+          <div className="mb-3 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-[#7a8c7b]">
+            <Sparkles size={12} /> Subjects running through your library
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {/* Derived from what you saved, not from the tags you typed. */}
+            {topics.map((entry) => (
+              <button
+                key={entry.term}
+                type="button"
+                onClick={() => setTopic(topic === entry.term ? "all" : entry.term)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors ${
+                  topic === entry.term
+                    ? "border-[#D85A3E] bg-[#D85A3E] text-white"
+                    : "border-[#c9d3c3] bg-white text-[#597c62] hover:border-[#597c62]"
+                }`}
+              >
+                {entry.term}
+                <span className={topic === entry.term ? "text-white/70" : "text-[#7a8c7b]"}>
+                  {entry.size}
+                </span>
+              </button>
+            ))}
+            {topic !== "all" && (
+              <button
+                type="button"
+                onClick={() => setTopic("all")}
+                className="text-xs text-[#7a8c7b] underline hover:text-[#D85A3E]"
+              >
+                clear
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <FilterSelect value={sort} onChange={(value) => setSort(value as SortOrder)} label="Sort">
           {SORTS.map((option) => (
@@ -234,9 +301,11 @@ export function LibraryView({
                 key={resource.id}
                 resource={resource}
                 collections={collections}
+                related={relatedByResource.get(resource.id)}
                 onOpen={onOpen}
                 onEdit={onEdit}
                 onDelete={onDelete}
+                onToggleLink={onToggleLink}
               />
             ))}
           </div>
