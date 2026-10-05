@@ -14,6 +14,14 @@ const SAVED_BADGE = "✓";
 const BADGE_COLOR = "#597c62";
 const PENDING_SCREENSHOT_KEY = "pendingScreenshot";
 
+const BACKUP_NOTIFICATION_ID = "recall-backup-reminder";
+const SCREENSHOT_NOTIFICATION_ID = "recall-screenshot-ready";
+
+/** Opens one of the extension's own pages in a new tab. */
+function openExtensionPage(search = "") {
+  return chrome.tabs.create({ url: chrome.runtime.getURL(`index.html${search}`) });
+}
+
 // --- install ----------------------------------------------------------------
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -223,7 +231,11 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
           try {
             await chrome.action.openPopup();
           } catch {
-            await notify("Screenshot ready", "Open Recall to attach it to your capture.");
+            await notify(
+              SCREENSHOT_NOTIFICATION_ID,
+              "Screenshot ready",
+              "Click here to attach it to your capture.",
+            );
           }
         }
         sendResponse(result);
@@ -244,15 +256,55 @@ async function bumpCaptureCount() {
   await chrome.storage.local.set({ capturesSinceBackup: count + 1 });
 }
 
-function notify(title: string, message: string) {
-  return chrome.notifications.create({
+function notify(
+  id: string,
+  title: string,
+  message: string,
+  options: chrome.notifications.NotificationOptions = {},
+) {
+  // The id is explicit so the click handler below knows where to send you.
+  // Without it Chrome assigns a random one and a click has nowhere to go.
+  return chrome.notifications.create(id, {
     type: "basic",
     iconUrl: chrome.runtime.getURL("icons/icon-128.png"),
     title,
     message,
     priority: 1,
+    ...options,
   });
 }
+
+/**
+ * Makes the notifications actionable. A reminder you cannot click is just
+ * nagging, so clicking the body — or its button — opens the page that lets you
+ * act on it.
+ */
+async function handleNotificationClick(notificationId: string) {
+  await chrome.notifications.clear(notificationId);
+
+  if (notificationId === BACKUP_NOTIFICATION_ID) {
+    await openExtensionPage("?tab=settings");
+    return;
+  }
+
+  if (notificationId === SCREENSHOT_NOTIFICATION_ID) {
+    // The crop is waiting in session storage for the popup to collect it.
+    // openPopup may refuse outside a user gesture, so fall back to the library.
+    try {
+      await chrome.action.openPopup();
+    } catch {
+      await openExtensionPage();
+    }
+  }
+}
+
+chrome.notifications.onClicked.addListener((notificationId) => {
+  void handleNotificationClick(notificationId);
+});
+
+chrome.notifications.onButtonClicked.addListener((notificationId) => {
+  void handleNotificationClick(notificationId);
+});
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== "backup-check") return;
@@ -269,9 +321,15 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (!staleByDate && !staleByCount) return;
 
   await notify(
+    BACKUP_NOTIFICATION_ID,
     "Recall: backup reminder",
     staleByCount
-      ? `${captures} pages saved since your last backup. Export one to keep them safe.`
-      : "It has been a week since your last backup.",
+      ? `${captures} pages saved since your last backup. Click here to export one.`
+      : "It has been a week since your last backup. Click here to export one.",
+    {
+      buttons: [{ title: "Open backup settings" }],
+      // A reminder worth acting on should wait rather than auto-dismiss.
+      requireInteraction: true,
+    },
   );
 });
