@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,7 +7,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TagInput } from "@/components/TagInput";
 import type { Collection, MemoryResource, ResourceType } from "@/types/memory";
-import { Loader2 } from "lucide-react";
+import { relatedTo, type Corpus } from "@/lib/relatedness";
+import { domainOf } from "@/lib/url";
+import { Link2, Loader2, Search, X } from "lucide-react";
 
 const RESOURCE_TYPES: { value: ResourceType; label: string }[] = [
   { value: "page", label: "Web page" },
@@ -20,27 +22,93 @@ const RESOURCE_TYPES: { value: ResourceType; label: string }[] = [
 
 interface EditResourceDialogProps {
   resource: MemoryResource | undefined;
+  /** The whole library, so any page can be linked — not just suggested ones. */
+  resources: MemoryResource[];
   collections: Collection[];
+  corpus: Corpus;
+  /** Ids this resource is already linked to. */
+  linkedIds: Set<string>;
   onClose: () => void;
-  onSave: (resource: MemoryResource) => Promise<void>;
+  onSave: (resource: MemoryResource, linkedIds: Set<string>) => Promise<void>;
 }
 
 /** Edits any field of a saved resource. Nothing was editable after capture before. */
-export function EditResourceDialog({ resource, collections, onClose, onSave }: EditResourceDialogProps) {
+export function EditResourceDialog({
+  resource,
+  resources,
+  collections,
+  corpus,
+  linkedIds,
+  onClose,
+  onSave,
+}: EditResourceDialogProps) {
   const [draft, setDraft] = useState<MemoryResource | undefined>(resource);
   const [saving, setSaving] = useState(false);
+  // Link changes are staged like every other field, so Cancel discards them.
+  const [links, setLinks] = useState<Set<string>>(linkedIds);
+  const [linkQuery, setLinkQuery] = useState("");
 
-  useEffect(() => setDraft(resource), [resource]);
+  useEffect(() => {
+    setDraft(resource);
+    setLinks(new Set(linkedIds));
+    setLinkQuery("");
+    // linkedIds is rebuilt on every render upstream; the resource identifies the edit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resource]);
+
+  const byId = useMemo(() => new Map(resources.map((entry) => [entry.id, entry])), [resources]);
+
+  const linked = useMemo(
+    () => [...links].map((id) => byId.get(id)).filter((entry): entry is MemoryResource => Boolean(entry)),
+    [links, byId],
+  );
+
+  /**
+   * With an empty box, offer what Recall already thinks is related — the common
+   * case. Typing searches the whole library, which is the point of the picker:
+   * linking two pages it would never have suggested.
+   */
+  const candidates = useMemo(() => {
+    if (!draft) return [];
+    const query = linkQuery.trim().toLowerCase();
+
+    if (!query) {
+      return relatedTo(draft, resources, corpus, { limit: 6, confirmedIds: links })
+        .map((entry) => entry.resource)
+        .filter((entry) => !links.has(entry.id));
+    }
+
+    return resources
+      .filter((entry) => {
+        if (entry.id === draft.id || links.has(entry.id)) return false;
+        const haystack = [entry.name, entry.tags.join(" "), entry.source?.domain ?? domainOf(entry.url)]
+          .join(" ")
+          .toLowerCase();
+        return haystack.includes(query);
+      })
+      .slice(0, 8);
+  }, [draft, resources, corpus, links, linkQuery]);
 
   if (!draft) return null;
 
   const update = (patch: Partial<MemoryResource>) => setDraft({ ...draft, ...patch });
 
+  const addLink = (id: string) => {
+    setLinks(new Set([...links, id]));
+    setLinkQuery("");
+  };
+
+  const removeLink = (id: string) => {
+    const next = new Set(links);
+    next.delete(id);
+    setLinks(next);
+  };
+
   const submit = async () => {
     if (!draft.name.trim()) return;
     setSaving(true);
     try {
-      await onSave(draft);
+      await onSave(draft, links);
       onClose();
     } finally {
       setSaving(false);
@@ -150,6 +218,79 @@ export function EditResourceDialog({ resource, collections, onClose, onSave }: E
               className="h-28 border-[#c9d3c3] bg-white/60"
               placeholder="Why is this worth keeping?"
             />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="edit-link-search">Linked pages</Label>
+
+            {linked.length > 0 && (
+              <ul className="space-y-1">
+                {linked.map((entry) => (
+                  <li
+                    key={entry.id}
+                    className="flex items-center gap-2 rounded-md border border-[#c9d3c3] bg-white/60 px-2.5 py-1.5 text-xs"
+                  >
+                    <Link2 size={12} className="shrink-0 text-[#597c62]" />
+                    <span className="min-w-0 flex-1 truncate" title={entry.name}>
+                      {entry.name}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Unlink ${entry.name}`}
+                      className="shrink-0 text-[#7a8c7b] hover:text-red-500"
+                      onClick={() => removeLink(entry.id)}
+                    >
+                      <X size={12} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="relative">
+              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#7a8c7b]" />
+              <Input
+                id="edit-link-search"
+                value={linkQuery}
+                onChange={(event) => setLinkQuery(event.target.value)}
+                placeholder="Link to another saved page…"
+                className="border-[#c9d3c3] bg-white/60 pl-8 text-sm"
+              />
+            </div>
+
+            {candidates.length > 0 ? (
+              <ul className="max-h-40 space-y-0.5 overflow-y-auto rounded-md border border-dashed border-[#c9d3c3] p-1">
+                {!linkQuery.trim() && (
+                  <li className="px-1.5 py-1 text-[10px] uppercase tracking-widest text-[#7a8c7b]">
+                    Suggested
+                  </li>
+                )}
+                {candidates.map((entry) => (
+                  <li key={entry.id}>
+                    <button
+                      type="button"
+                      onClick={() => addLink(entry.id)}
+                      className="flex w-full items-center gap-2 rounded px-1.5 py-1.5 text-left text-xs hover:bg-[#ecf3e9]"
+                    >
+                      <span className="min-w-0 flex-1 truncate" title={entry.name}>
+                        {entry.name}
+                      </span>
+                      <span className="shrink-0 text-[10px] text-[#7a8c7b]">
+                        {entry.source?.domain || "no domain"}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              linkQuery.trim() && (
+                <p className="px-1 text-xs text-[#7a8c7b]">Nothing else matches “{linkQuery.trim()}”.</p>
+              )
+            )}
+
+            <p className="text-[10px] text-[#7a8c7b]">
+              Links work both ways and survive regardless of whether the two pages share any words.
+            </p>
           </div>
         </div>
 

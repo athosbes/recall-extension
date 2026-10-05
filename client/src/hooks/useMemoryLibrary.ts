@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { repository } from "@/lib/memory";
 import { onMemoryChanged } from "@/lib/events";
 import { buildCorpus } from "@/lib/relatedness";
+import { buildLinkIndex } from "@/lib/links";
 import type { Collection, MemoryRelationship, MemoryResource } from "@/types/memory";
 
 /**
@@ -45,19 +46,7 @@ export function useMemoryLibrary() {
   const corpus = useMemo(() => buildCorpus(resources), [resources]);
 
   /** resource id → the ids you have linked it to by hand, in both directions. */
-  const confirmedLinks = useMemo(() => {
-    const links = new Map<string, Set<string>>();
-    const connect = (from: string, to: string) => {
-      const existing = links.get(from) ?? new Set<string>();
-      existing.add(to);
-      links.set(from, existing);
-    };
-    for (const relationship of relationships) {
-      connect(relationship.sourceId, relationship.targetId);
-      connect(relationship.targetId, relationship.sourceId);
-    }
-    return links;
-  }, [relationships]);
+  const confirmedLinks = useMemo(() => buildLinkIndex(relationships), [relationships]);
 
   return { resources, collections, relationships, corpus, confirmedLinks, loading, error, reload };
 }

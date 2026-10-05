@@ -6,6 +6,7 @@ import { EditResourceDialog } from "@/components/EditResourceDialog";
 import { useMemoryLibrary } from "@/hooks/useMemoryLibrary";
 import { createId, repository } from "@/lib/memory";
 import type { MemoryRelationship, MemoryResource } from "@/types/memory";
+import { diffLinks, relationshipsBetween } from "@/lib/links";
 import { LibraryView } from "@/pages/LibraryView";
 import { SearchView } from "@/pages/SearchView";
 import { SettingsView } from "@/pages/SettingsView";
@@ -66,49 +67,79 @@ export default function Dashboard() {
   }, []);
 
   /**
-   * Confirms or drops a link between two resources. A suggestion Recall made is
-   * a guess; once you keep it, it becomes part of the library and outranks
-   * every guess from then on.
+   * Brings a resource's hand-made links in line with `nextIds`, adding and
+   * removing only what actually changed. The single place links are persisted,
+   * so the card's one-click toggle and the edit dialog's picker cannot drift.
+   */
+  const setLinks = useCallback(
+    async (resource: MemoryResource, nextIds: Set<string>) => {
+      const current = confirmedLinks.get(resource.id) ?? new Set<string>();
+      const { added, removed } = diffLinks(current, nextIds);
+      if (!added.length && !removed.length) return { added: 0, removed: 0 };
+
+      const now = new Date().toISOString();
+      await Promise.all(
+        added.map((targetId) =>
+          repository.putRelationship({
+            id: createId("rel"),
+            sourceId: resource.id,
+            targetId,
+            type: "related_to",
+            createdAt: now,
+          } satisfies MemoryRelationship),
+        ),
+      );
+
+      // Links are undirected, so drop whichever direction was stored.
+      const stale = removed.flatMap((otherId) => relationshipsBetween(relationships, resource.id, otherId));
+      await Promise.all(stale.map((relationship) => repository.deleteRelationship(relationship.id)));
+
+      // deleteRelationship does not broadcast, so pull the new state ourselves.
+      await reload();
+      return { added: added.length, removed: removed.length };
+    },
+    [confirmedLinks, relationships, reload],
+  );
+
+  /**
+   * Confirms or drops a single link. A suggestion Recall made is a guess; once
+   * you keep it, it becomes part of the library and outranks every guess from
+   * then on.
    */
   const toggleLink = useCallback(
     async (resource: MemoryResource, other: MemoryResource, linked: boolean) => {
       try {
-        if (linked) {
-          await repository.putRelationship({
-            id: createId("rel"),
-            sourceId: resource.id,
-            targetId: other.id,
-            type: "related_to",
-            createdAt: new Date().toISOString(),
-          } satisfies MemoryRelationship);
-          toast.success(`Linked to “${other.name}”`);
-          return;
-        }
+        const next = new Set(confirmedLinks.get(resource.id) ?? []);
+        if (linked) next.add(other.id);
+        else next.delete(other.id);
 
-        // Links are undirected, so drop whichever direction was stored.
-        const existing = relationships.filter(
-          (relationship) =>
-            (relationship.sourceId === resource.id && relationship.targetId === other.id) ||
-            (relationship.sourceId === other.id && relationship.targetId === resource.id),
-        );
-        await Promise.all(existing.map((relationship) => repository.deleteRelationship(relationship.id)));
-        await reload();
-        toast.success("Link removed");
+        await setLinks(resource, next);
+        toast.success(linked ? `Linked to “${other.name}”` : "Link removed");
       } catch {
         toast.error("Could not change that link.");
       }
     },
-    [relationships, reload],
+    [confirmedLinks, setLinks],
   );
 
-  const saveResource = useCallback(async (resource: MemoryResource) => {
-    try {
-      await repository.putResource(resource);
-      toast.success("Saved");
-    } catch {
-      toast.error("Could not save your changes.");
-    }
-  }, []);
+  /**
+   * Saves the edit dialog: the resource's own fields and its links together, so
+   * Cancel discards both and one Save commits both.
+   */
+  const saveResource = useCallback(
+    async (resource: MemoryResource, linkedIds: Set<string>) => {
+      try {
+        await repository.putResource(resource);
+        const { added, removed } = await setLinks(resource, linkedIds);
+        const linkNote =
+          added || removed ? ` · ${added} link${added === 1 ? "" : "s"} added, ${removed} removed` : "";
+        toast.success(`Saved${linkNote}`);
+      } catch {
+        toast.error("Could not save your changes.");
+      }
+    },
+    [setLinks],
+  );
 
   const navigation = useMemo(
     () =>
@@ -190,7 +221,10 @@ export default function Dashboard() {
 
       <EditResourceDialog
         resource={editing}
+        resources={resources}
         collections={collections}
+        corpus={corpus}
+        linkedIds={editing ? (confirmedLinks.get(editing.id) ?? new Set()) : new Set()}
         onClose={() => setEditing(undefined)}
         onSave={saveResource}
       />

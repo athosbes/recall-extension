@@ -26,7 +26,9 @@ First open-source release.
 - **Correlation between saved pages and the subjects running through them.** Each
   resource in the library lists the other pages on the same subject, with the reason
   spelled out ("both: indexeddb, migration") rather than an opaque score. A suggestion
-  you keep becomes a stored link that outranks every guess from then on.
+  you keep becomes a stored link that outranks every guess from then on, and the edit
+  dialog has a search picker for linking two pages Recall never connected — links are
+  staged with the rest of the form, so one Save commits them and Cancel discards them.
 - **Tag and collection suggestions at capture time**, taken from the pages the new one
   most resembles — so the fifth page about a subject is offered the vocabulary you chose
   for the first four instead of a fresh synonym nobody will search for.

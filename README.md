@@ -33,7 +33,8 @@ Everything lives in your browser's IndexedDB. No account, no server, no network 
   subject and says why — "both: indexeddb, migration", not "similarity 0.71". Keep a
   suggestion and it becomes a stored link that ranks above every guess. At capture time
   the same machinery offers the tags and the collection you already used for that
-  subject, which is what keeps a library coherent as it grows.
+  subject, which is what keeps a library coherent as it grows. You can also link any two
+  saved pages yourself from the edit dialog, whether or not Recall ever connected them.
 - **Subjects you did not have to name.** The library surfaces the terms running through
   what you saved — weighted so a word used once and a word used everywhere both stay
   out — and each one filters the view.
@@ -178,8 +179,7 @@ section.
   extension point; nothing is bundled, so the extension stays small. It should
   complement today's term-based correlation, not replace it: a model catches pages that
   share a subject without sharing words, while term overlap supplies the explanation.
-- Typed relationships beyond "related to" ("alternative to", "used with"), and a way to
-  link two pages Recall never thought to suggest.
+- Typed relationships beyond "related to" ("alternative to", "used with", "solves").
 - Optional end-to-end encrypted sync, for people who want their library on more than
   one machine.
 - Firefox support (the code is close; the manifest and packaging are not).
