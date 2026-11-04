@@ -4,6 +4,12 @@
 // when they differ by campaign parameters, a fragment, or a trailing slash. The
 // original URL is always kept alongside this on the resource, and it is the one
 // we open — normalization is for matching only.
+//
+// This module also owns the guards that decide which URL strings may reach a
+// sink: `safeHttpUrl` for anything we navigate to, `safeImageDataUrl` for
+// anything we hand to an <img>. They live together because they answer the same
+// question about the same kind of value, and because a sink that forgets to ask
+// is the whole of findings H3 and M1.
 
 const TRACKING_PARAMETERS = [
   /^utm_/,
@@ -83,6 +89,30 @@ export function safeHttpUrl(raw: string | undefined | null): string | undefined 
   }
 
   return url.protocol === "http:" || url.protocol === "https:" ? url.href : undefined;
+}
+
+/**
+ * A screenshot is only ever a base64 image we produced ourselves. Anything else
+ * is dropped.
+ *
+ * `screenshot` is documented as a base64 PNG but it is typed as a plain string
+ * and it goes straight into `<img src>`. An extension page's default CSP
+ * constrains scripts, not images, so a record carrying
+ * "https://evil.example/beacon.png?id=…" makes the library issue that request
+ * on render — from the extension's own context, one URL per record, revealing
+ * which entries are on screen and when. SECURITY.md promises Recall makes no
+ * network requests at all, so this is not a weakness in a defence, it is the
+ * only crack in the product's central claim.
+ *
+ * Hence an allow-list rather than a block-list: the shape our own
+ * `cropDataUrl` emits, and nothing else. Remote schemes, blob: and SVG (which
+ * can carry script) all fail it without being enumerated.
+ */
+const IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+export function safeImageDataUrl(raw: string | undefined | null): string | undefined {
+  if (!raw) return undefined;
+  return IMAGE_DATA_URL.test(raw) ? raw : undefined;
 }
 
 /** Host of a URL without the scheme or "www.", for display and grouping. */

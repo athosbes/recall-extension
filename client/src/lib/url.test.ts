@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { domainOf, normalizeUrl, safeHttpUrl } from "./url";
+import { domainOf, normalizeUrl, safeHttpUrl, safeImageDataUrl } from "./url";
 
 describe("normalizeUrl", () => {
   it("collapses links that open the same page", () => {
@@ -34,6 +34,39 @@ describe("normalizeUrl", () => {
     expect(normalizeUrl("not a url")).toBe("");
     expect(normalizeUrl(undefined)).toBe("");
     expect(normalizeUrl("")).toBe("");
+  });
+});
+
+describe("safeImageDataUrl", () => {
+  it("passes a base64 image we could have produced", () => {
+    const crop = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==";
+    expect(safeImageDataUrl(crop)).toBe(crop);
+    expect(safeImageDataUrl("data:image/jpeg;base64,/9j/4AAQSkZJRg")).toBeTruthy();
+    expect(safeImageDataUrl("data:image/webp;base64,UklGRg")).toBeTruthy();
+  });
+
+  // The finding: a screenshot field holding a remote URL makes the library
+  // issue that request on render, one per record, from the extension's context.
+  it("refuses anything that would reach the network", () => {
+    expect(safeImageDataUrl("https://evil.example/beacon.png?id=victim")).toBeUndefined();
+    expect(safeImageDataUrl("http://evil.example/b.png")).toBeUndefined();
+    expect(safeImageDataUrl("//evil.example/b.png")).toBeUndefined();
+    expect(safeImageDataUrl("blob:chrome-extension://abc/123")).toBeUndefined();
+  });
+
+  it("refuses data URLs that are not a plain raster image", () => {
+    // SVG is an image that can carry script.
+    expect(safeImageDataUrl("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=")).toBeUndefined();
+    expect(safeImageDataUrl("data:text/html;base64,PHNjcmlwdD4=")).toBeUndefined();
+    expect(safeImageDataUrl("data:image/png,notbase64")).toBeUndefined();
+    // No smuggling a second payload after the image.
+    expect(safeImageDataUrl("data:image/png;base64,aaa,data:text/html;base64,bbb")).toBeUndefined();
+  });
+
+  it("refuses what is not a string at all", () => {
+    expect(safeImageDataUrl("")).toBeUndefined();
+    expect(safeImageDataUrl(undefined)).toBeUndefined();
+    expect(safeImageDataUrl(null)).toBeUndefined();
   });
 });
 

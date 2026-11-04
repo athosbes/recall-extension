@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { repository } from "@/lib/memory";
 import { buildResourceDraft, downloadJson, readPageMetadata, relativeTime } from "@/lib/capture";
+import { matchPendingScreenshot, PENDING_SCREENSHOT_KEY } from "@/lib/pending-screenshot";
+import { normalizeUrl, safeImageDataUrl } from "@/lib/url";
 import type { Collection, MemoryResource, ResourceType } from "@/types/memory";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,7 +27,27 @@ import {
 import { Toaster, toast } from "sonner";
 import "@/index.css";
 
-const PENDING_SCREENSHOT_KEY = "pendingScreenshot";
+/**
+ * Collects a crop the service worker left behind, if it belongs to this page.
+ *
+ * Returns the match so the caller can tell the user about a crop it refused to
+ * attach: dropping it in silence would be safe but baffling, since the user
+ * took that screenshot on purpose and is owed an explanation of where it went.
+ */
+async function takePendingScreenshot(tab: chrome.tabs.Tab | undefined) {
+  const bag = await chrome.storage.session.get(PENDING_SCREENSHOT_KEY);
+  const match = matchPendingScreenshot(bag?.[PENDING_SCREENSHOT_KEY], {
+    tabId: tab?.id,
+    normalizedUrl: normalizeUrl(tab?.url),
+  });
+
+  // A crop that was attached is spent; a stale one is gone. One waiting for
+  // another page stays, so opening Recall there still picks it up.
+  if (match.status === "ready" || match.status === "expired") {
+    await chrome.storage.session.remove(PENDING_SCREENSHOT_KEY);
+  }
+  return match;
+}
 
 const RESOURCE_TYPES: { value: ResourceType; label: string }[] = [
   { value: "page", label: "Web page" },
@@ -50,6 +72,8 @@ function Popup() {
   const [draft, setDraft] = useState<MemoryResource | undefined>();
   /** The record already in the library for this URL, when there is one. */
   const [existing, setExisting] = useState<MemoryResource | undefined>();
+  /** Where an attached crop was taken, so the thumbnail can say. */
+  const [screenshotFrom, setScreenshotFrom] = useState<string | undefined>();
 
   const update = useCallback(
     (patch: Partial<MemoryResource>) => setDraft((current) => (current ? { ...current, ...patch } : current)),
@@ -66,7 +90,6 @@ function Popup() {
 
         const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
         setTab(activeTab);
-        void repository.requestPersistence();
         const [savedCollections, savedResources] = await Promise.all([
           repository.listCollections(),
           repository.listResources(),
@@ -74,24 +97,27 @@ function Popup() {
         setCollections(savedCollections);
         setLibrary(savedResources);
 
+        // Collected before the already-saved branch below returns. Reading it
+        // after that branch is what used to strand a crop taken on a page you
+        // had already bookmarked: it was never consumed there, and the next
+        // unrelated capture picked it up instead.
+        const pending = await takePendingScreenshot(activeTab);
+        if (pending.status === "elsewhere") {
+          toast.info(`A screenshot from ${pending.domain} is waiting — open Recall on that page.`);
+        }
+        if (pending.status === "ready") setScreenshotFrom(pending.domain);
+
         // Is this page already saved? That decision drives the whole popup.
         const saved = activeTab?.url ? await repository.findByUrl(activeTab.url) : undefined;
         if (saved) {
           setExisting(saved);
-          setDraft(saved);
+          setDraft(pending.status === "ready" ? { ...saved, screenshot: pending.dataUrl } : saved);
           return;
         }
 
         const metadata = activeTab ? await readPageMetadata(activeTab) : undefined;
         const fresh = buildResourceDraft(activeTab ?? ({} as chrome.tabs.Tab), metadata);
-
-        // A crop taken in a previous popup session waits in session storage.
-        const pending = await chrome.storage.session.get(PENDING_SCREENSHOT_KEY);
-        const screenshot = pending?.[PENDING_SCREENSHOT_KEY] as string | undefined;
-        if (screenshot) {
-          fresh.screenshot = screenshot;
-          await chrome.storage.session.remove(PENDING_SCREENSHOT_KEY);
-        }
+        if (pending.status === "ready") fresh.screenshot = pending.dataUrl;
 
         setDraft(fresh);
       } catch (error) {
@@ -163,7 +189,11 @@ function Popup() {
     try {
       // The service worker drives this: clicking the page to drag closes the
       // popup, so the flow cannot be awaited here.
-      void chrome.runtime.sendMessage({ type: "START_AREA_CAPTURE", tabId: tab.id, windowId: tab.windowId });
+      //
+      // No tab id is sent. The worker resolves the active tab itself, so that
+      // which tab gets injected into and photographed is never something a
+      // message gets to choose.
+      void chrome.runtime.sendMessage({ type: "START_AREA_CAPTURE" });
       toast.info("Drag to select an area — Recall will reopen with the crop.");
       setTimeout(() => window.close(), 600);
     } catch {
@@ -171,6 +201,10 @@ function Popup() {
       setCapturing(false);
     }
   };
+
+  // The same guard the library applies: a draft can be an existing record, and
+  // an existing record can have come out of a backup.
+  const screenshot = safeImageDataUrl(draft?.screenshot);
 
   if (loading || !draft) {
     return (
@@ -325,27 +359,31 @@ function Popup() {
               disabled={capturing || tab?.id === undefined}
             >
               {capturing ? <Loader2 size={10} className="animate-spin" /> : <Camera size={10} />}
-              {draft.screenshot ? "Recapture" : "Capture area"}
+              {screenshot ? "Recapture" : "Capture area"}
             </Button>
           </Label>
-          {draft.screenshot ? (
-            <div className="group relative overflow-hidden rounded-md border border-[#c9d3c3] bg-white">
-              <img
-                src={draft.screenshot}
-                className="h-auto max-h-32 w-full object-cover"
-                alt="Captured area"
-              />
-              <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="text-white"
-                  onClick={() => update({ screenshot: undefined })}
-                >
-                  <X size={14} className="mr-1" /> Remove
-                </Button>
+          {screenshot ? (
+            <>
+              <div className="group relative overflow-hidden rounded-md border border-[#c9d3c3] bg-white">
+                <img src={screenshot} className="h-auto max-h-32 w-full object-cover" alt="Captured area" />
+                <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-white"
+                    onClick={() => {
+                      update({ screenshot: undefined });
+                      setScreenshotFrom(undefined);
+                    }}
+                  >
+                    <X size={14} className="mr-1" /> Remove
+                  </Button>
+                </div>
               </div>
-            </div>
+              {/* An image attached from the queue is the one case where what you
+                  see was not taken just now, so it says where it came from. */}
+              {screenshotFrom && <p className="text-[10px] text-[#7a8c7b]">Captured from {screenshotFrom}</p>}
+            </>
           ) : (
             <div className="flex h-20 flex-col items-center justify-center rounded-md border-2 border-dashed border-[#c9d3c3] bg-white/30 text-[#7a8c7b]">
               <ImageIcon size={20} className="mb-1 opacity-50" />

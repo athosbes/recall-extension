@@ -8,11 +8,11 @@
 import { repository, createId } from "@/lib/memory";
 import { onMemoryChanged } from "@/lib/events";
 import { domainOf, normalizeUrl } from "@/lib/url";
+import { PENDING_SCREENSHOT_KEY, type PendingScreenshot } from "@/lib/pending-screenshot";
 import type { MemoryResource } from "@/types/memory";
 
 const SAVED_BADGE = "✓";
 const BADGE_COLOR = "#597c62";
-const PENDING_SCREENSHOT_KEY = "pendingScreenshot";
 
 const BACKUP_NOTIFICATION_ID = "recall-backup-reminder";
 const SCREENSHOT_NOTIFICATION_ID = "recall-screenshot-ready";
@@ -177,14 +177,32 @@ async function ensureContentScript(tabId: number) {
 }
 
 /**
+ * Decodes a base64 data URL without going through `fetch`.
+ *
+ * `fetch(dataUrl)` was the only network call anywhere in Recall, and it was the
+ * reason the manifest could not simply say `connect-src 'none'`. Doing the
+ * decode by hand costs six lines and buys a guarantee the platform enforces
+ * instead of one a reviewer has to keep re-checking: with no connect-src at all,
+ * code that tries to call out does not fail review, it fails to run.
+ */
+function dataUrlToBlob(dataUrl: string): Blob {
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) throw new Error("Malformed image data.");
+  const type = /^data:([^;,]+)/.exec(dataUrl)?.[1] ?? "image/png";
+  const binary = atob(dataUrl.slice(comma + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
+
+/**
  * Crops the visible-tab capture to the selected region. `captureVisibleTab`
  * returns an image in device pixels while the selection rectangle is measured in
  * CSS pixels, so the ratio has to be applied here or the crop lands in the wrong
  * place on any HiDPI screen.
  */
 async function cropDataUrl(dataUrl: string, area: SelectedArea): Promise<string> {
-  const response = await fetch(dataUrl);
-  const bitmap = await createImageBitmap(await response.blob());
+  const bitmap = await createImageBitmap(dataUrlToBlob(dataUrl));
 
   const ratio = area.devicePixelRatio || 1;
   const width = Math.max(1, Math.round(area.width * ratio));
@@ -207,24 +225,72 @@ async function cropDataUrl(dataUrl: string, area: SelectedArea): Promise<string>
   return `data:image/png;base64,${btoa(binary)}`;
 }
 
-async function runAreaCapture(tabId: number, windowId: number) {
-  await ensureContentScript(tabId);
-  const selection = (await chrome.tabs.sendMessage(tabId, { type: "START_AREA_SELECTION" })) as
+/** The tab in front of the user, resolved here rather than taken on trust. */
+async function activeTab() {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  return tab;
+}
+
+async function runAreaCapture() {
+  const tab = await activeTab();
+  if (tab?.id === undefined) return { success: false as const, error: "No active tab to capture." };
+
+  await ensureContentScript(tab.id);
+  const selection = (await chrome.tabs.sendMessage(tab.id, { type: "START_AREA_SELECTION" })) as
     { success: true; area: SelectedArea } | { success: false; error: string };
 
   if (!selection?.success) return { success: false as const, error: selection?.error ?? "Cancelled" };
 
-  const dataUrl = await chrome.tabs.captureVisibleTab(windowId, { format: "png" });
+  // The drag lasts as long as the user takes, and `captureVisibleTab` photographs
+  // whichever tab is in front *now* — so without this check, switching tabs
+  // mid-selection produces a screenshot of a page the user never selected,
+  // cropped to coordinates measured on a different one.
+  const stillThere = await activeTab();
+  if (stillThere?.id !== tab.id) {
+    return { success: false as const, error: "The tab changed before the screenshot was taken." };
+  }
+
+  const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
   const cropped = await cropDataUrl(dataUrl, selection.area);
-  await chrome.storage.session.set({ [PENDING_SCREENSHOT_KEY]: cropped });
+
+  // The crop travels with its origin, so the popup can refuse to attach it to
+  // anything else. See lib/pending-screenshot.ts for why that matters.
+  const pending: PendingScreenshot = {
+    dataUrl: cropped,
+    tabId: tab.id,
+    normalizedUrl: normalizeUrl(tab.url),
+    domain: domainOf(tab.url) || "another page",
+    capturedAt: Date.now(),
+  };
+  await chrome.storage.session.set({ [PENDING_SCREENSHOT_KEY]: pending });
   return { success: true as const };
 }
 
-chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+/**
+ * True only for messages from one of the extension's own pages.
+ *
+ * Nothing can reach this listener today: there is no `externally_connectable`,
+ * so neither web pages nor other extensions can post to it. The check is here
+ * because of what the handler does — inject a script into a tab and photograph
+ * it — which makes this listener the amplifier that would turn any future
+ * scripting hole in the popup or dashboard into "screenshot any tab". A content
+ * script passes the `id` check (it runs with this extension's id) and fails this
+ * one, because its `url` is the page it was injected into.
+ */
+function fromExtensionPage(sender: chrome.runtime.MessageSender) {
+  return sender.id === chrome.runtime.id && (sender.url ?? "").startsWith(chrome.runtime.getURL(""));
+}
+
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request?.type === "START_AREA_CAPTURE") {
+    if (!fromExtensionPage(sender)) {
+      // Answered synchronously, so the channel can close straight away.
+      sendResponse({ success: false, error: "Not allowed." });
+      return false;
+    }
     void (async () => {
       try {
-        const result = await runAreaCapture(request.tabId, request.windowId);
+        const result = await runAreaCapture();
         if (result.success) {
           // The popup closed the moment the user clicked the page, so tell them
           // the crop is waiting rather than dropping it silently.

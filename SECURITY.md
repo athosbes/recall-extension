@@ -23,7 +23,11 @@ surfaces are:
 - Anything that causes silent data loss (a migration, an import, or a delete path that
   destroys records it should not).
 - Anything that causes data to leave the device. Recall makes no network requests; a
-  path that does is a vulnerability, not a feature.
+  path that does is a vulnerability, not a feature. The manifest declares
+  `connect-src 'none'` and `img-src 'self' data:` for extension pages, so this is
+  enforced by the browser rather than by review — if you are adding something that
+  needs the network, that policy is the conversation to have first, and
+  `scripts/validate-manifest.mjs` will fail the build until it happens.
 - Content injected into the dashboard or popup from captured page metadata.
 
 ## What is not in scope

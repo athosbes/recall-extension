@@ -367,7 +367,7 @@ describe("migrateResource", () => {
   // Whoever saved a local PDF still has their bookmark; the sinks refuse to
   // navigate to it, which is where that decision belongs.
   it("keeps a URL this extension had already stored", () => {
-    const options = { trustStoredUrl: true };
+    const options = { stored: true };
     expect(migrateResource({ id: "res_1", url: "file:///C:/notes.pdf" }, options)!.url).toBe(
       "file:///C:/notes.pdf",
     );
@@ -476,5 +476,138 @@ describe("sortResources", () => {
     expect(sortResources(rows, "oldest").map((row) => row.name)).toEqual(["C", "B", "A"]);
     expect(sortResources(rows, "title").map((row) => row.name)).toEqual(["A", "B", "C"]);
     expect(sortResources(rows, "most-viewed").map((row) => row.name)).toEqual(["A", "C", "B"]);
+  });
+});
+
+describe("a backup file is validated row by row, not by its shape alone", () => {
+  const oneResource = [{ id: "res_1", name: "A", url: "https://example.com/a" }];
+
+  // The field is documented as a base64 PNG and typed as a string, and it goes
+  // straight into <img src> — so a URL here is an outbound request per record.
+  it("drops a screenshot that would reach the network", () => {
+    const { resources } = parseSnapshot({
+      resources: [{ ...oneResource[0], screenshot: "https://evil.example/beacon.png?id=victim" }],
+    });
+    expect(resources[0].screenshot).toBeUndefined();
+  });
+
+  it("keeps a crop we could have produced ourselves", () => {
+    const crop = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==";
+    const { resources } = parseSnapshot({ resources: [{ ...oneResource[0], screenshot: crop }] });
+    expect(resources[0].screenshot).toBe(crop);
+  });
+
+  // listResources() deserialises every embedding on every call, so the cost of
+  // an absurd one is paid on each load even though it scores nothing.
+  it("drops an embedding too large to have come from an embedder", () => {
+    const { resources } = parseSnapshot({
+      resources: [{ ...oneResource[0], embedding: new Array(5_000).fill(0.1) }],
+    });
+    expect(resources[0].embedding).toBeUndefined();
+  });
+
+  it("caps the text a file can carry", () => {
+    const { resources } = parseSnapshot({
+      resources: [{ ...oneResource[0], notes: "x".repeat(60_000), tags: new Array(500).fill("tag") }],
+    });
+    expect(resources[0].notes.length).toBe(50_000);
+    expect(resources[0].tags.length).toBe(64);
+  });
+
+  // The same rule as the URL: a row we already stored keeps what we accepted.
+  it("does not cap a row that came out of our own database", () => {
+    const row = migrateResource({ id: "res_1", notes: "x".repeat(60_000) }, { stored: true })!;
+    expect(row.notes.length).toBe(60_000);
+  });
+
+  // An id cannot be shortened to fit, because a truncated id is a different id.
+  it("rejects a row whose id is too long to be one", () => {
+    expect(migrateResource({ id: "r".repeat(5_000), name: "A" })).toBeUndefined();
+    expect(migrateResource({ id: "r".repeat(5_000), name: "A" }, { stored: true })).toBeDefined();
+  });
+
+  it("refuses a file that claims to be something else", () => {
+    expect(() => parseSnapshot({ format: "other.backup", resources: oneResource })).toThrow(
+      /not a Recall backup/i,
+    );
+  });
+
+  // Half-reading a future format is worse than refusing it: the merge keeps the
+  // later updatedAt, so the lossy copy would outrank the real one from then on.
+  it("refuses a backup from a newer version of Recall", () => {
+    expect(() => parseSnapshot({ format: "recall.backup", version: 3, resources: oneResource })).toThrow(
+      /newer version/i,
+    );
+  });
+
+  // Being stricter must not become the reason someone cannot restore their own
+  // library, so a file that makes no claim is judged by its rows.
+  it("still accepts a file that says nothing about its format", () => {
+    expect(parseSnapshot({ resources: oneResource }).resources).toHaveLength(1);
+    expect(parseSnapshot(oneResource).resources).toHaveLength(1);
+  });
+
+  it("validates collections instead of writing them as they arrive", () => {
+    const { collections } = parseSnapshot({
+      resources: oneResource,
+      collections: [
+        {
+          id: "col_1",
+          name: "Reading",
+          // A non-numeric order makes a.order - b.order return NaN, which is an
+          // inconsistent comparator rather than merely a wrong one.
+          order: "soon",
+          // Nothing renders colour yet; the day it does, this is a style sink.
+          color: "red;background:url(https://evil.example/x)",
+        },
+        { anything: true },
+      ],
+    });
+
+    expect(collections).toHaveLength(1);
+    expect(collections[0].order).toBe(0);
+    expect(collections[0].color).toBeUndefined();
+    expect(collections[0].name).toBe("Reading");
+  });
+
+  // relatedTo ranks a stored relationship above every computed suggestion, and
+  // the card presents it as a link you made by hand.
+  it("drops a relationship that is not a link between two resources", () => {
+    const { relationships } = parseSnapshot({
+      resources: oneResource,
+      relationships: [
+        { id: "rel_self", sourceId: "res_1", targetId: "res_1", type: "related_to" },
+        { id: "rel_half", sourceId: "res_1", type: "related_to" },
+        { id: "rel_ok", sourceId: "res_1", targetId: "res_2", type: "not-a-type" },
+      ],
+    });
+
+    expect(relationships.map((row) => row.id)).toEqual(["rel_ok"]);
+    expect(relationships[0].type).toBe("related_to");
+  });
+
+  it("refuses a history URL it would not navigate to", () => {
+    const { viewHistory } = parseSnapshot({
+      resources: oneResource,
+      viewHistory: [
+        { id: "vh_1", resourceId: "res_1", url: "javascript:alert(1)", resourceType: "nonsense" },
+      ],
+    });
+
+    expect(viewHistory[0].url).toBeUndefined();
+    expect(viewHistory[0].resourceType).toBe("page");
+  });
+
+  it("counts what it refused, so the restore can say so", async () => {
+    const repository = new IndexedDbRepository();
+    const { added, rejected } = await repository.importSnapshot({
+      format: "recall.backup",
+      version: 2,
+      resources: [...oneResource, { name: "no id at all" }],
+      collections: [{ nonsense: true }],
+    });
+
+    expect(added).toBe(1);
+    expect(rejected).toBe(2);
   });
 });

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import type { Collection, MemoryResource } from "@/types/memory";
 import type { RelatedResource } from "@/lib/relatedness";
 import { relativeTime } from "@/lib/capture";
+import { safeImageDataUrl } from "@/lib/url";
 
 interface ResourceCardProps {
   resource: MemoryResource;
@@ -29,6 +30,11 @@ export function ResourceCard({
   onToggleLink,
 }: ResourceCardProps) {
   const memberships = collections.filter((collection) => resource.collectionIds.includes(collection.id));
+  // Checked here and not only on the way in. This is the sink: an <img> whose
+  // src came from a file issues the request the moment this renders, and the
+  // extension page's CSP constrains scripts, not images. Validation at import
+  // covers rows that arrive from now on; this covers the rest.
+  const screenshot = safeImageDataUrl(resource.screenshot);
 
   return (
     <article className="group relative overflow-hidden rounded-xl border border-[#c9d3c3] bg-white/50 p-6 shadow-sm">
@@ -97,9 +103,9 @@ export function ResourceCard({
         </p>
       )}
 
-      {resource.screenshot && (
+      {screenshot && (
         <div className="mb-3 overflow-hidden rounded-lg border border-[#c9d3c3] bg-white">
-          <img src={resource.screenshot} className="h-auto max-h-64 w-full object-contain" alt="" />
+          <img src={screenshot} className="h-auto max-h-64 w-full object-contain" alt="" />
         </div>
       )}
 

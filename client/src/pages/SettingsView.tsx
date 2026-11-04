@@ -61,11 +61,16 @@ export function SettingsView({ resources }: SettingsViewProps) {
     const file = event.target.files?.[0];
     if (!file) return;
     try {
-      const { added, merged } = await repository.importSnapshot(JSON.parse(await file.text()));
+      const { added, merged, rejected } = await repository.importSnapshot(JSON.parse(await file.text()));
+      // Rows that failed validation are reported rather than passed over. A
+      // count that does not add up is the only clue the user gets that the file
+      // contained something this version will not store, and silence there is
+      // what makes a tampered backup look like a clean restore.
+      const skipped = rejected ? ` ${rejected} entr${rejected === 1 ? "y was" : "ies were"} skipped.` : "";
       toast.success(
         added || merged
-          ? `Restored — ${added} added, ${merged} updated.`
-          : "Nothing new to restore; your library is already up to date.",
+          ? `Restored — ${added} added, ${merged} updated.${skipped}`
+          : `Nothing new to restore; your library is already up to date.${skipped}`,
       );
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Could not read that backup.");

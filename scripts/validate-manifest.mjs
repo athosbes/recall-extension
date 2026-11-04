@@ -26,6 +26,43 @@ if (!/^\d+(\.\d+){0,3}$/.test(manifest.version ?? "")) {
 }
 if (!manifest.name || !manifest.description) problems.push("name and description are required.");
 
+// SECURITY.md promises Recall makes no network requests and treats a path that
+// does as a vulnerability. That promise is only as good as its weakest sink, and
+// an extension page's default CSP constrains scripts while saying nothing about
+// images or fetches — which is how an imported record could turn <img src> into
+// a beacon. Declaring the policy moves the guarantee from something a reviewer
+// has to keep re-checking to something the platform refuses to run, so the
+// declaration itself is worth failing the build over.
+const csp = manifest.content_security_policy?.extension_pages ?? "";
+const directives = new Map(
+  csp
+    .split(";")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const [name, ...values] = part.split(/\s+/);
+      return [name, values];
+    }),
+);
+
+const REQUIRED_CSP = {
+  "connect-src": ["'none'"],
+  "img-src": ["'self'", "data:"],
+  "object-src": ["'none'"],
+  "script-src": ["'self'"],
+};
+
+for (const [directive, expected] of Object.entries(REQUIRED_CSP)) {
+  const actual = directives.get(directive);
+  if (!actual) {
+    problems.push(`content_security_policy.extension_pages must set ${directive} ${expected.join(" ")}.`);
+  } else if (actual.join(" ") !== expected.join(" ")) {
+    problems.push(
+      `content_security_policy.extension_pages has ${directive} "${actual.join(" ")}", expected "${expected.join(" ")}".`,
+    );
+  }
+}
+
 const iconGroups = [
   ["icons", manifest.icons],
   ["action.default_icon", manifest.action?.default_icon],

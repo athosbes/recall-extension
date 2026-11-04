@@ -3,13 +3,14 @@ import type {
   MemoryRelationship,
   MemoryResource,
   MemorySnapshot,
+  RelationshipType,
   ResourceFeedback,
   ResourceFilter,
   ResourceType,
   SortOrder,
   ViewHistoryRecord,
 } from "@/types/memory";
-import { domainOf, normalizeUrl, safeHttpUrl } from "@/lib/url";
+import { domainOf, normalizeUrl, safeHttpUrl, safeImageDataUrl } from "@/lib/url";
 import { notifyMemoryChanged } from "@/lib/events";
 import { embedText, embeddingInputOf, hashText } from "@/lib/ai";
 
@@ -50,7 +51,7 @@ export interface MemoryRepository {
   recordResourceView(resourceId: string, query: string): Promise<void>;
 
   exportSnapshot(): Promise<MemorySnapshot>;
-  importSnapshot(snapshot: unknown): Promise<{ added: number; merged: number }>;
+  importSnapshot(snapshot: unknown): Promise<{ added: number; merged: number; rejected: number }>;
 }
 
 function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
@@ -109,18 +110,116 @@ function createViewHistoryStore(database: IDBDatabase) {
 
 const RESOURCE_TYPES = new Set<string>(["page", "document", "tool", "script", "note", "documentation"]);
 
+const RELATIONSHIP_TYPES = new Set<string>([
+  "related_to",
+  "alternative_to",
+  "used_with",
+  "solves",
+  "part_of",
+]);
+
 const EMBEDDING_KINDS = new Set<string>(["deterministic", "litert"]);
+
+/**
+ * Ceilings for a record that arrived in a file.
+ *
+ * No field had a limit before, and `requestPersistence()` asks the browser to
+ * exempt this origin from eviction under storage pressure — so one import could
+ * fill the profile's quota with data the browser has been told not to reclaim.
+ * The numbers are deliberately far above anything a real capture produces: they
+ * are here to stop a file built to be enormous, not to discipline a long note.
+ *
+ * They apply only to rows out of a file. A row out of our own database keeps
+ * whatever we previously accepted — see `migrateResource`.
+ */
+const LIMITS = {
+  /** Identity, so an over-long one is rejected rather than cut: see `asId`. */
+  id: 200,
+  name: 500,
+  description: 5_000,
+  notes: 50_000,
+  /** One tag, concept or "when to remember" line. */
+  entry: 200,
+  /** How many of them. */
+  entries: 64,
+  /** Roughly a 3 MB PNG once base64 is accounted for. */
+  screenshot: 4 * 1024 * 1024,
+  /** Rows in a single import. A real library is three orders of magnitude below. */
+  rows: 50_000,
+} as const;
+
+/**
+ * Longest vector we keep, whatever claims to have produced it.
+ *
+ * The active embedder emits 128 dimensions and a future LiteRT one would emit
+ * its own count, so pinning this to a single model's width would quietly
+ * discard legitimate vectors later. The cost being defended against is memory:
+ * `listResources()` deserialises every embedding on every call, so a
+ * ten-million-element array is paid for on each load even though
+ * `cosineSimilarity` scores it 0 for the length mismatch.
+ */
+const MAX_EMBEDDING_LENGTH = 4_096;
+
+/** No ceiling — what rows from our own database get. */
+const UNLIMITED = Number.POSITIVE_INFINITY;
 
 const asString = (value: unknown, fallback = ""): string => (typeof value === "string" ? value : fallback);
 
 const asOptionalString = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
 
-const asStringArray = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+const clampText = (value: string, max: number): string => (value.length > max ? value.slice(0, max) : value);
+
+const asText = (value: unknown, max: number, fallback = ""): string =>
+  clampText(asString(value, fallback), max);
+
+/**
+ * A key, or nothing.
+ *
+ * Unlike prose, an identifier cannot be shortened to fit: a truncated id is a
+ * *different* id, and in a keyPath store it would either collide with an
+ * unrelated row or create one nothing can reach. So an id that breaks the rules
+ * takes its row with it.
+ */
+const asId = (value: unknown, max: number): string | undefined => {
+  const id = asOptionalString(value);
+  return id && id.length <= max ? id : undefined;
+};
+
+const asStringArray = (value: unknown, maxEntries: number, maxLength: number): string[] =>
+  Array.isArray(value)
+    ? value
+        .filter((entry): entry is string => typeof entry === "string")
+        .slice(0, maxEntries)
+        .map((entry) => clampText(entry, maxLength))
+    : [];
 
 const asCount = (value: unknown): number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
+
+/**
+ * A finite number, because `listCollections` sorts on `a.order - b.order`.
+ * A non-numeric `order` makes that return NaN, and a comparator that returns
+ * NaN does not merely mis-order the list — it is inconsistent, so the result
+ * depends on the engine's sort implementation.
+ */
+const asOrder = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+
+/**
+ * A colour we are willing to put in a stylesheet, or nothing.
+ *
+ * Nothing renders `collection.color` today, which is exactly why it is worth
+ * constraining now: it is stored as a free string, and the obvious way to use
+ * it later is to drop it into a `style` attribute, at which point an imported
+ * value like `red;background:url(https://evil.example/x)` becomes a live
+ * injection. A hex code or a plain keyword covers every colour the picker can
+ * produce.
+ */
+const asColor = (value: unknown): string | undefined => {
+  const color = asOptionalString(value);
+  if (!color) return undefined;
+  return /^#[0-9a-fA-F]{3,8}$/.test(color) || /^[a-zA-Z]{3,20}$/.test(color) ? color : undefined;
+};
 
 /**
  * An ISO timestamp, and never one in the future.
@@ -137,11 +236,28 @@ function asTimestamp(value: unknown, fallback: string): string {
   return value;
 }
 
-/** A vector only if every element is a real number; a stale one is cheap to rebuild. */
+/**
+ * A vector only if it is the right length and every element is a real number.
+ *
+ * Dropping one is not data loss, which is why this applies to our own stored
+ * rows too: an embedding is derived from the record's own text, so `putResource`
+ * recomputes a missing one on the next write. That makes it the one field we can
+ * discard on sight, and the one worth discarding — it is the only field that can
+ * be arbitrarily large without looking like anything.
+ */
 function asEmbedding(value: unknown): number[] | undefined {
-  if (!Array.isArray(value)) return undefined;
+  if (!Array.isArray(value) || value.length > MAX_EMBEDDING_LENGTH) return undefined;
   const ok = value.every((entry) => typeof entry === "number" && Number.isFinite(entry));
   return ok ? (value as number[]) : undefined;
+}
+
+/** A base64 image we could have produced, or nothing. See `safeImageDataUrl`. */
+function asScreenshot(value: unknown): string | undefined {
+  const raw = asOptionalString(value);
+  // Length first: the pattern is linear, but there is no reason to run it over
+  // megabytes that the ceiling has already disqualified.
+  if (!raw || raw.length > LIMITS.screenshot) return undefined;
+  return safeImageDataUrl(raw);
 }
 
 function asFeedback(value: unknown): ResourceFeedback {
@@ -166,33 +282,48 @@ function asFeedback(value: unknown): ResourceFeedback {
  * each field is checked rather than defaulted, and a row with no usable id is
  * dropped.
  *
- * The two kinds differ on exactly one point, `trustStoredUrl` — see below.
+ * They differ on one axis only, `stored`:
+ *
+ * - **Types are checked either way.** A row already in the database may hold a
+ *   numeric `createdAt` that an earlier version of this function waved through,
+ *   and repairing it on upgrade is the only way back for a library that the UI
+ *   has started crashing on.
+ * - **Nothing is discarded or shortened for a row we already stored.** Someone
+ *   may have bookmarked a local PDF or written a very long note, and a
+ *   migration that silently empties or truncates a field it does not like is
+ *   data loss — the one thing a migration must never be. Rows out of a file get
+ *   the scheme allow-list and the length ceilings; our own rows do not need them,
+ *   because both sinks that navigate check the scheme for themselves and nothing
+ *   we wrote is oversized.
+ *
+ * The exceptions are `embedding` and `screenshot`, which are constrained in both
+ * directions: the first is derived and recomputed on the next write, and the
+ * second can only ever have been produced by `cropDataUrl`. Neither can lose
+ * anything a user typed, so both can be dropped on sight — which is what repairs
+ * a row that was poisoned before this validator existed.
  */
 export function migrateResource(
   raw: unknown,
-  { trustStoredUrl = false }: { trustStoredUrl?: boolean } = {},
+  { stored = false }: { stored?: boolean } = {},
 ): MemoryResource | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const row = raw as Record<string, unknown>;
 
-  const id = asOptionalString(row.id);
+  // Our own rows keep their ids whatever length they are; dropping one would be
+  // losing the record.
+  const id = asId(row.id, stored ? UNLIMITED : LIMITS.id);
   if (!id) return undefined;
 
   const source = (row.source ?? {}) as Record<string, unknown>;
   const now = new Date().toISOString();
+  const cap = (limit: number) => (stored ? UNLIMITED : limit);
 
   // A URL out of a backup is dropped unless it is one we would navigate to:
   // that field is the extension's only navigation sink, and the file it came
   // from chose every byte of it.
-  //
-  // A URL this extension already stored is kept exactly as it is. Someone may
-  // have bookmarked a local PDF, and a migration that quietly empties a field
-  // it does not like is data loss — which is the one thing a migration must
-  // never be. Nothing is lost by keeping it, because both sinks that navigate
-  // check the scheme for themselves.
   const rawUrl = asString(row.url) || asString(source.url);
-  const url = trustStoredUrl ? rawUrl || undefined : safeHttpUrl(rawUrl);
-  const name = asString(row.name, "Untitled");
+  const url = stored ? rawUrl || undefined : safeHttpUrl(rawUrl);
+  const name = asText(row.name, cap(LIMITS.name), "Untitled") || "Untitled";
   const createdAt = asTimestamp(row.createdAt, now);
 
   return {
@@ -204,20 +335,23 @@ export function migrateResource(
     // record that supplies one unrelated to its own URL could aim a merge at
     // any entry in the library.
     normalizedUrl: normalizeUrl(url),
-    description: asString(row.description),
-    whenToRemember: asStringArray(row.whenToRemember),
-    concepts: asStringArray(row.concepts),
-    tags: asStringArray(row.tags),
-    collectionIds: asStringArray(row.collectionIds),
-    notes: asString(row.notes),
-    screenshot: asOptionalString(row.screenshot),
+    description: asText(row.description, cap(LIMITS.description)),
+    whenToRemember: asStringArray(row.whenToRemember, cap(LIMITS.entries), cap(LIMITS.entry)),
+    concepts: asStringArray(row.concepts, cap(LIMITS.entries), cap(LIMITS.entry)),
+    tags: asStringArray(row.tags, cap(LIMITS.entries), cap(LIMITS.entry)),
+    collectionIds: asStringArray(row.collectionIds, cap(LIMITS.entries), cap(LIMITS.id)),
+    notes: asText(row.notes, cap(LIMITS.notes)),
+    // Always checked, never merely capped: see the note above on why dropping
+    // this cannot lose anything a user made.
+    screenshot: asScreenshot(row.screenshot),
     // Records captured through the popup's fallback paths had no source at all,
     // which used to crash the dashboard on render.
     source: {
-      title: asString(source.title) || name,
+      title: asText(source.title, cap(LIMITS.name)) || name,
       url: url ?? "",
-      domain: asString(source.domain) || domainOf(url),
-      selection: asOptionalString(source.selection),
+      domain: asText(source.domain, cap(LIMITS.name)) || domainOf(url),
+      selection:
+        typeof source.selection === "string" ? asText(source.selection, cap(LIMITS.description)) : undefined,
       savedAt: asTimestamp(source.savedAt, createdAt),
     },
     embedding: asEmbedding(row.embedding),
@@ -232,6 +366,76 @@ export function migrateResource(
     updatedAt: asTimestamp(row.updatedAt, createdAt),
     lastViewedAt: asOptionalString(row.lastViewedAt),
     viewCount: asCount(row.viewCount),
+  };
+}
+
+/**
+ * The other three stores, validated at the import boundary.
+ *
+ * `resources` had a validator because a bad row there crashes the dashboard.
+ * These rows cannot crash anything, which is why they had no validation at all
+ * — and that was the wrong conclusion to draw: array-ness was the entire check,
+ * so a file's rows went to `put()` as they were. They are keyed by `id`, so a
+ * crafted file does not add junk alongside your own organisation, it *replaces*
+ * it: renaming your collections, or inventing relationships that `relatedTo`
+ * then ranks above every computed suggestion and the card labels as a link you
+ * made by hand.
+ *
+ * Unlike `resources` these are not re-validated on upgrade, because there is no
+ * crash to recover from and a row already written is shape-valid as far as the
+ * UI is concerned. What a previous unvalidated import wrote stays written; what
+ * this function does is stop the next one.
+ */
+function asCollection(value: unknown): Collection | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const row = value as Record<string, unknown>;
+  const id = asId(row.id, LIMITS.id);
+  if (!id) return undefined;
+  const now = new Date().toISOString();
+  return {
+    id,
+    name: asText(row.name, LIMITS.name, "Untitled") || "Untitled",
+    color: asColor(row.color),
+    order: asOrder(row.order),
+    createdAt: asTimestamp(row.createdAt, now),
+  };
+}
+
+function asRelationship(value: unknown): MemoryRelationship | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const row = value as Record<string, unknown>;
+  const id = asId(row.id, LIMITS.id);
+  const sourceId = asId(row.sourceId, LIMITS.id);
+  const targetId = asId(row.targetId, LIMITS.id);
+  // A link needs both ends, and a resource is not related to itself.
+  if (!id || !sourceId || !targetId || sourceId === targetId) return undefined;
+  return {
+    id,
+    sourceId,
+    targetId,
+    type: RELATIONSHIP_TYPES.has(asString(row.type)) ? (row.type as RelationshipType) : "related_to",
+    createdAt: asTimestamp(row.createdAt, new Date().toISOString()),
+  };
+}
+
+function asViewHistory(value: unknown): ViewHistoryRecord | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const row = value as Record<string, unknown>;
+  const id = asId(row.id, LIMITS.id);
+  const resourceId = asId(row.resourceId, LIMITS.id);
+  if (!id || !resourceId) return undefined;
+  return {
+    id,
+    resourceId,
+    resourceName: asText(row.resourceName, LIMITS.name),
+    resourceType: RESOURCE_TYPES.has(asString(row.resourceType))
+      ? (row.resourceType as ResourceType)
+      : "page",
+    // History is a list of things you opened, so its URLs are a navigation sink
+    // in waiting even though nothing renders them as links yet.
+    url: safeHttpUrl(asOptionalString(row.url)),
+    query: asText(row.query, LIMITS.entry),
+    viewedAt: asTimestamp(row.viewedAt, new Date().toISOString()),
   };
 }
 
@@ -288,7 +492,7 @@ function revalidateResources(database: IDBDatabase, transaction: IDBTransaction)
   const request = store.getAll();
   request.onsuccess = () => {
     for (const row of (request.result ?? []) as unknown[]) {
-      const migrated = migrateResource(row, { trustStoredUrl: true });
+      const migrated = migrateResource(row, { stored: true });
       if (migrated) {
         store.put(migrated);
         continue;
@@ -302,8 +506,23 @@ function revalidateResources(database: IDBDatabase, transaction: IDBTransaction)
 export class IndexedDbRepository implements MemoryRepository {
   private databasePromise?: Promise<IDBDatabase>;
 
-  /** Asks the browser not to evict this origin's data under storage pressure. */
+  private persistenceAsked = false;
+
+  /**
+   * Asks the browser not to evict this origin's data under storage pressure.
+   *
+   * Called on the first write of a session rather than on every popup open and
+   * dashboard load. Two reasons. Asking before the user has saved anything buys
+   * nothing — there is no data to protect, and on a fresh install it is a
+   * permission prompt for a feature nobody has used yet. And exemption from
+   * eviction is exactly what makes an oversized import a profile-wide problem
+   * rather than a local one: data the browser has been told it may not reclaim.
+   * Earning that by having written something is a fair trade; being granted it
+   * for opening a window is not.
+   */
   async requestPersistence() {
+    if (this.persistenceAsked) return false;
+    this.persistenceAsked = true;
     if (typeof navigator === "undefined" || !navigator.storage?.persist) return false;
     try {
       return await navigator.storage.persist();
@@ -322,7 +541,7 @@ export class IndexedDbRepository implements MemoryRepository {
           const transaction = request.transaction!;
 
           rebuildStore(database, transaction, "resources", createResourceStore, (row) =>
-            migrateResource(row, { trustStoredUrl: true }),
+            migrateResource(row, { stored: true }),
           );
           rebuildStore(database, transaction, "collections", createCollectionStore, (row) => row);
           rebuildStore(database, transaction, "relationships", createRelationshipStore, (row) => row);
@@ -423,6 +642,8 @@ export class IndexedDbRepository implements MemoryRepository {
     };
 
     await this.put("resources", stored);
+    // The first thing saved is what makes eviction protection worth asking for.
+    void this.requestPersistence();
     notifyMemoryChanged();
     return stored;
   }
@@ -569,7 +790,7 @@ export class IndexedDbRepository implements MemoryRepository {
    * A matched record keeps its own identity — id, URL and creation date. Only
    * the descriptive fields are taken from the file.
    */
-  async importSnapshot(snapshot: unknown): Promise<{ added: number; merged: number }> {
+  async importSnapshot(snapshot: unknown): Promise<{ added: number; merged: number; rejected: number }> {
     const parsed = parseSnapshot(snapshot);
 
     const existing = await this.listResources();
@@ -618,40 +839,82 @@ export class IndexedDbRepository implements MemoryRepository {
     for (const row of parsed.viewHistory) transaction.objectStore("view_history").put(row);
     await transactionDone(transaction);
 
+    void this.requestPersistence();
     notifyMemoryChanged();
-    return { added, merged };
+    return { added, merged, rejected: parsed.rejected };
   }
 }
 
-/** Accepts a version 2 backup, a legacy version 1 backup, or a bare resource array. */
+/** Keeps the rows a validator accepted, and counts the ones it refused. */
+function validateRows<T>(value: unknown, validate: (row: unknown) => T | undefined) {
+  if (!Array.isArray(value)) return { rows: [] as T[], rejected: 0 };
+  const rows = value
+    .slice(0, LIMITS.rows)
+    .map(validate)
+    .filter((row): row is T => row !== undefined);
+  return { rows, rejected: value.length - rows.length };
+}
+
+/**
+ * Accepts a version 2 backup, a legacy version 1 backup, or a bare resource
+ * array — and refuses anything else before a single row is trusted.
+ *
+ * `format` and `version` were never looked at: a file that was merely
+ * `{"resources":[…]}` with junk in the other keys was accepted whole. They are
+ * checked here, but only when present, because refusing a file *for lacking a
+ * field* would turn a stricter reader into a reason someone cannot get their own
+ * library back. A file that says what it is has to say the right thing; a file
+ * that says nothing is judged by its rows.
+ */
 export function parseSnapshot(value: unknown): {
   resources: MemoryResource[];
   collections: Collection[];
   relationships: MemoryRelationship[];
   viewHistory: ViewHistoryRecord[];
+  /** Rows that did not survive validation, so the UI can say so. */
+  rejected: number;
 } {
-  const rawResources = Array.isArray(value)
-    ? value
-    : ((value as { resources?: unknown })?.resources as unknown[] | undefined);
+  const envelope = (Array.isArray(value) || !value || typeof value !== "object" ? {} : value) as Record<
+    string,
+    unknown
+  >;
+
+  if (envelope.format !== undefined && envelope.format !== "recall.backup") {
+    throw new Error("This file is not a Recall backup.");
+  }
+  // Refusing to read a newer format is the honest failure. Importing it would
+  // mean silently dropping whatever that version added, and the merge keeps the
+  // later `updatedAt` — so the half-understood copy would then outrank the real
+  // one on every subsequent restore.
+  if (typeof envelope.version === "number" && envelope.version > 2) {
+    throw new Error("This backup was made by a newer version of Recall.");
+  }
+
+  const rawResources = Array.isArray(value) ? value : (envelope.resources as unknown[] | undefined);
 
   if (!Array.isArray(rawResources)) {
     throw new Error("This file does not look like a Recall backup.");
   }
+  if (rawResources.length > LIMITS.rows) {
+    throw new Error(`This backup holds ${rawResources.length} resources, more than Recall will import.`);
+  }
 
-  const resources = rawResources
-    .map((row) => migrateResource(row))
-    .filter((row): row is MemoryResource => Boolean(row));
+  const resources = validateRows(rawResources, (row) => migrateResource(row));
 
-  if (!resources.length && rawResources.length) {
+  if (!resources.rows.length && rawResources.length) {
     throw new Error("This backup contains no readable resources.");
   }
 
-  const envelope = (Array.isArray(value) ? {} : value) as Partial<MemorySnapshot>;
+  const collections = validateRows(envelope.collections, asCollection);
+  const relationships = validateRows(envelope.relationships, asRelationship);
+  const viewHistory = validateRows(envelope.viewHistory, asViewHistory);
+
   return {
-    resources,
-    collections: Array.isArray(envelope.collections) ? envelope.collections : [],
-    relationships: Array.isArray(envelope.relationships) ? envelope.relationships : [],
-    viewHistory: Array.isArray(envelope.viewHistory) ? envelope.viewHistory : [],
+    resources: resources.rows,
+    collections: collections.rows,
+    relationships: relationships.rows,
+    viewHistory: viewHistory.rows,
+    rejected: resources.rejected + collections.rejected + relationships.rejected + viewHistory.rejected,
   };
 }
 

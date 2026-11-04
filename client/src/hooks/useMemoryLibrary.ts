@@ -37,7 +37,6 @@ export function useMemoryLibrary() {
 
   useEffect(() => {
     void reload();
-    void repository.requestPersistence();
     return onMemoryChanged(() => void reload());
   }, [reload]);
 

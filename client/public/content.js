@@ -114,10 +114,41 @@
 
   // --- area selection -------------------------------------------------------
 
-  let overlay = null;
+  let host = null;
+
+  // This script has its own world, so the page cannot read these variables —
+  // but it shares the page's DOM, which is where the overlay has to live. Three
+  // things follow from that, and all three used to be unhandled:
+  //
+  //  1. Geometry is tracked here, from the pointer events, and never read back
+  //     out of a node with getBoundingClientRect(). A node in the page's DOM is
+  //     a node the page can restyle, and the crop was measured from one.
+  //  2. The chrome goes in a closed shadow root, so page selectors and page CSS
+  //     do not reach it.
+  //  3. The host's own layout is set !important inline — the strongest
+  //     author-level declaration there is — so no page rule can move, resize or
+  //     hide the thing the user is aiming with.
+  //
+  // What remains, and cannot be fixed from in here, is that the page can see the
+  // host appear and infer that a screenshot is being taken. That is worth far
+  // less to an attacker than deciding what the screenshot contains.
+  const HOST_STYLE = [
+    "position:fixed !important",
+    "inset:0 !important",
+    "margin:0 !important",
+    "padding:0 !important",
+    "border:0 !important",
+    "display:block !important",
+    "visibility:visible !important",
+    "opacity:1 !important",
+    "transform:none !important",
+    "clip-path:none !important",
+    "pointer-events:auto !important",
+    "z-index:2147483647 !important",
+  ].join(";");
 
   function startSelection(respond) {
-    if (overlay) {
+    if (host) {
       respond({ success: false, error: "A selection is already in progress" });
       return;
     }
@@ -130,9 +161,12 @@
       respond(result);
     };
 
-    overlay = document.createElement("div");
-    overlay.style.cssText =
-      "position:fixed;inset:0;background:rgba(0,0,0,0.3);z-index:2147483647;cursor:crosshair;";
+    host = document.createElement("div");
+    host.style.cssText = HOST_STYLE;
+    const root = host.attachShadow({ mode: "closed" });
+
+    const overlay = document.createElement("div");
+    overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,0.3);cursor:crosshair;";
 
     const box = document.createElement("div");
     box.style.cssText =
@@ -146,30 +180,47 @@
       "padding:8px 16px;border-radius:20px;font:12px system-ui,sans-serif;box-shadow:0 4px 12px rgba(0,0,0,0.2);";
     overlay.appendChild(hint);
 
-    document.body.appendChild(overlay);
+    root.appendChild(overlay);
+    document.body.appendChild(host);
 
     let startX = 0;
     let startY = 0;
+    let lastX = 0;
+    let lastY = 0;
 
     const onMouseMove = (event) => {
-      const left = Math.min(startX, event.clientX);
-      const top = Math.min(startY, event.clientY);
-      box.style.left = `${left}px`;
-      box.style.top = `${top}px`;
-      box.style.width = `${Math.abs(event.clientX - startX)}px`;
-      box.style.height = `${Math.abs(event.clientY - startY)}px`;
+      lastX = event.clientX;
+      lastY = event.clientY;
+      // Only to draw the box. Nothing is ever measured back off it.
+      box.style.left = `${Math.min(startX, lastX)}px`;
+      box.style.top = `${Math.min(startY, lastY)}px`;
+      box.style.width = `${Math.abs(lastX - startX)}px`;
+      box.style.height = `${Math.abs(lastY - startY)}px`;
     };
 
-    const onMouseUp = () => {
+    const onMouseUp = (event) => {
       document.removeEventListener("mousemove", onMouseMove, true);
       document.removeEventListener("mouseup", onMouseUp, true);
 
-      const rect = box.getBoundingClientRect();
+      if (event) {
+        lastX = event.clientX;
+        lastY = event.clientY;
+      }
+
+      // Clamped to the viewport, because that is what captureVisibleTab returns
+      // and a drag can end outside it.
+      const clampX = (value) => Math.max(0, Math.min(value, window.innerWidth));
+      const clampY = (value) => Math.max(0, Math.min(value, window.innerHeight));
+      const left = clampX(Math.min(startX, lastX));
+      const right = clampX(Math.max(startX, lastX));
+      const top = clampY(Math.min(startY, lastY));
+      const bottom = clampY(Math.max(startY, lastY));
+
       const area = {
-        x: rect.left,
-        y: rect.top,
-        width: rect.width,
-        height: rect.height,
+        x: left,
+        y: top,
+        width: right - left,
+        height: bottom - top,
         devicePixelRatio: window.devicePixelRatio || 1,
       };
 
@@ -184,6 +235,8 @@
       event.preventDefault();
       startX = event.clientX;
       startY = event.clientY;
+      lastX = startX;
+      lastY = startY;
       box.style.left = `${startX}px`;
       box.style.top = `${startY}px`;
       box.style.width = "0px";
@@ -198,8 +251,8 @@
     };
 
     function cleanup() {
-      overlay?.remove();
-      overlay = null;
+      host?.remove();
+      host = null;
       document.removeEventListener("mousedown", onMouseDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("mousemove", onMouseMove, true);
