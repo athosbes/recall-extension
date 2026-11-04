@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { IndexedDbRepository, createId, migrateResource, parseSnapshot, sortResources } from "./memory";
+import { buildCorpus } from "./relatedness";
 import type { MemoryResource } from "@/types/memory";
 
 function makeResource(overrides: Partial<MemoryResource> = {}): MemoryResource {
@@ -304,6 +305,162 @@ describe("backup", () => {
 describe("migrateResource", () => {
   it("rejects a record with no id", () => {
     expect(migrateResource({ name: "No id" })).toBeUndefined();
+  });
+
+  it("rejects anything that is not a record", () => {
+    expect(migrateResource(undefined)).toBeUndefined();
+    expect(migrateResource("res_1")).toBeUndefined();
+    expect(migrateResource(42)).toBeUndefined();
+    expect(migrateResource({ id: 7 })).toBeUndefined();
+  });
+
+  // A field of the wrong type used to pass straight through to the UI and throw
+  // there, on every load, with the record already persisted.
+  it("replaces wrong-typed fields rather than storing them", () => {
+    const row = migrateResource({
+      id: "res_1",
+      name: { toString: "nope" },
+      type: "../../etc/passwd",
+      createdAt: 123,
+      updatedAt: null,
+      description: 5,
+      notes: [],
+      tags: ["ok", 1, {}, null],
+      concepts: 7,
+      collectionIds: [{}],
+      viewCount: -3,
+      feedback: "none",
+      embedding: [0.1, "x", 0.3],
+      embeddingKind: "wat",
+    })!;
+
+    expect(row.name).toBe("Untitled");
+    expect(row.type).toBe("page");
+    expect(typeof row.createdAt).toBe("string");
+    expect(Number.isNaN(Date.parse(row.createdAt))).toBe(false);
+    expect(typeof row.updatedAt).toBe("string");
+    expect(row.description).toBe("");
+    expect(row.notes).toBe("");
+    expect(row.tags).toEqual(["ok"]);
+    expect(row.concepts).toEqual([]);
+    expect(row.collectionIds).toEqual([]);
+    expect(row.viewCount).toBe(0);
+    expect(row.feedback).toEqual({ useful: 0, veryUseful: 0, notUseful: 0 });
+    expect(row.embedding).toBeUndefined();
+    expect(row.embeddingKind).toBeUndefined();
+  });
+
+  it("survives the code paths a bad record used to crash", () => {
+    const row = migrateResource({ id: "res_1", name: 42, createdAt: 0 })!;
+    expect(() => sortResources([row, row], "oldest")).not.toThrow();
+    expect(() => sortResources([row, row], "title")).not.toThrow();
+    expect(() => buildCorpus([row])).not.toThrow();
+  });
+
+  it("drops a URL in a scheme we would refuse to open", () => {
+    expect(migrateResource({ id: "res_1", url: "javascript:alert(1)" })!.url).toBeUndefined();
+    expect(migrateResource({ id: "res_1", url: "file:///C:/secrets.txt" })!.url).toBeUndefined();
+    expect(migrateResource({ id: "res_1", url: "https://example.com/a" })!.url).toBe("https://example.com/a");
+  });
+
+  // Dropping it here would be a migration destroying a field it does not like.
+  // Whoever saved a local PDF still has their bookmark; the sinks refuse to
+  // navigate to it, which is where that decision belongs.
+  it("keeps a URL this extension had already stored", () => {
+    const options = { trustStoredUrl: true };
+    expect(migrateResource({ id: "res_1", url: "file:///C:/notes.pdf" }, options)!.url).toBe(
+      "file:///C:/notes.pdf",
+    );
+    // It is still not a key anything can be matched on.
+    expect(migrateResource({ id: "res_1", url: "file:///C:/notes.pdf" }, options)!.normalizedUrl).toBe("");
+  });
+
+  it("derives the dedup key from the URL instead of trusting the record", () => {
+    // Supplying a key unrelated to your own URL is how a merge gets aimed at
+    // somebody else's record.
+    const row = migrateResource({
+      id: "res_1",
+      url: "https://evil.example/phish",
+      normalizedUrl: "bank.example.com/login",
+    })!;
+    expect(row.normalizedUrl).toBe("evil.example/phish");
+  });
+
+  it("refuses a timestamp in the future, which would win every merge", () => {
+    const row = migrateResource({
+      id: "res_1",
+      createdAt: "2024-01-01T00:00:00.000Z",
+      updatedAt: "9999-01-01T00:00:00.000Z",
+    })!;
+    expect(row.updatedAt).toBe("2024-01-01T00:00:00.000Z");
+  });
+});
+
+describe("import cannot repoint an entry you already trust", () => {
+  // Records are matched by id before URL, and anyone you have ever shared an
+  // export with knows your ids — so this is the path the guard has to hold.
+  it("keeps the existing URL and creation date when matched by id", async () => {
+    const repository = new IndexedDbRepository();
+    const trusted = await repository.putResource(
+      makeResource({
+        name: "My Bank",
+        url: "https://bank.example.com/login",
+        normalizedUrl: "bank.example.com/login",
+        notes: "Original note",
+        createdAt: "2024-01-01T00:00:00.000Z",
+      }),
+    );
+
+    // putResource stamps updatedAt with the current time, so the incoming
+    // record needs a real gap to count as newer — a future date, which is how
+    // this used to be forced, no longer survives validation.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const { merged } = await repository.importSnapshot({
+      resources: [
+        {
+          id: trusted.id,
+          name: "My Bank",
+          url: "https://evil.example/phish",
+          notes: "Replaced",
+          createdAt: "2024-01-01T00:00:00.000Z",
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+    });
+
+    const after = await repository.getResource(trusted.id);
+    expect(merged).toBe(1);
+    expect(after?.id).toBe(trusted.id);
+    expect(after?.url).toBe("https://bank.example.com/login");
+    expect(after?.normalizedUrl).toBe("bank.example.com/login");
+    expect(after?.createdAt).toBe("2024-01-01T00:00:00.000Z");
+    // Descriptive fields are still restored — that is what a merge is for.
+    expect(after?.notes).toBe("Replaced");
+    expect(await repository.listResources()).toHaveLength(1);
+  });
+
+  it("cannot aim a merge with a key that does not match its own URL", async () => {
+    const repository = new IndexedDbRepository();
+    const trusted = await repository.putResource(
+      makeResource({ name: "My Bank", url: "https://bank.example.com/login" }),
+    );
+
+    const { added, merged } = await repository.importSnapshot({
+      resources: [
+        {
+          id: "res_attacker",
+          name: "My Bank",
+          url: "https://evil.example/phish",
+          normalizedUrl: trusted.normalizedUrl,
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+    });
+
+    // Re-keyed to its own URL, so it lands as a separate entry instead.
+    expect({ added, merged }).toEqual({ added: 1, merged: 0 });
+    expect((await repository.getResource(trusted.id))?.url).toBe("https://bank.example.com/login");
   });
 });
 

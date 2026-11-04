@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { domainOf, normalizeUrl } from "./url";
+import { domainOf, normalizeUrl, safeHttpUrl } from "./url";
 
 describe("normalizeUrl", () => {
   it("collapses links that open the same page", () => {
@@ -41,5 +41,29 @@ describe("domainOf", () => {
   it("strips the scheme and www", () => {
     expect(domainOf("https://www.example.com/a/b")).toBe("example.com");
     expect(domainOf("garbage")).toBe("");
+  });
+});
+
+describe("safeHttpUrl", () => {
+  it("passes web addresses through", () => {
+    expect(safeHttpUrl("https://example.com/a?b=1")).toBe("https://example.com/a?b=1");
+    expect(safeHttpUrl("http://example.com/")).toBe("http://example.com/");
+  });
+
+  it("refuses every scheme we will not navigate to", () => {
+    expect(safeHttpUrl("javascript:alert(1)")).toBeUndefined();
+    expect(safeHttpUrl("JavaScript:alert(1)")).toBeUndefined();
+    expect(safeHttpUrl("data:text/html,<script>alert(1)</script>")).toBeUndefined();
+    expect(safeHttpUrl("file:///C:/Windows/win.ini")).toBeUndefined();
+    expect(safeHttpUrl("chrome://settings")).toBeUndefined();
+    expect(safeHttpUrl("search-ms:query=secret")).toBeUndefined();
+    expect(safeHttpUrl("vbscript:msgbox(1)")).toBeUndefined();
+  });
+
+  it("refuses what is not a URL at all", () => {
+    expect(safeHttpUrl("not a url")).toBeUndefined();
+    expect(safeHttpUrl("")).toBeUndefined();
+    expect(safeHttpUrl(undefined)).toBeUndefined();
+    expect(safeHttpUrl(null)).toBeUndefined();
   });
 });

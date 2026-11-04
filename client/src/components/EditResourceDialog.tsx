@@ -29,7 +29,8 @@ interface EditResourceDialogProps {
   /** Ids this resource is already linked to. */
   linkedIds: Set<string>;
   onClose: () => void;
-  onSave: (resource: MemoryResource, linkedIds: Set<string>) => Promise<void>;
+  /** Resolves false when the save was refused, so the edit is not thrown away. */
+  onSave: (resource: MemoryResource, linkedIds: Set<string>) => Promise<boolean>;
 }
 
 /** Edits any field of a saved resource. Nothing was editable after capture before. */
@@ -108,8 +109,9 @@ export function EditResourceDialog({
     if (!draft.name.trim()) return;
     setSaving(true);
     try {
-      await onSave(draft, links);
-      onClose();
+      // Staying open on a refusal keeps the dialog's own promise: Cancel
+      // discards your edits and nothing else does.
+      if (await onSave(draft, links)) onClose();
     } finally {
       setSaving(false);
     }

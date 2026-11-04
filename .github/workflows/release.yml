@@ -30,14 +30,28 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The ref reaches a shell here, and a git tag may legally contain "$",
+      # backticks, ";" and "|" — only whitespace is forbidden, which brace
+      # expansion does not need. So the value arrives through the environment,
+      # where it is data rather than script, and is checked before anything
+      # downstream sees it.
       - name: Resolve version
         id: version
-        run: echo "value=${{ github.event.inputs.version || github.ref_name }}" >> "$GITHUB_OUTPUT"
+        env:
+          RAW_VERSION: ${{ github.event.inputs.version || github.ref_name }}
+        run: |
+          if ! printf '%s' "$RAW_VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            printf 'Refusing to build from "%s": expected a tag like v1.2.0.\n' "$RAW_VERSION" >&2
+            exit 1
+          fi
+          printf 'value=%s\n' "$RAW_VERSION" >> "$GITHUB_OUTPUT"
 
       # The tag is the single source of truth. Without this the published zip
       # can carry a manifest version that disagrees with the tag it came from.
       - name: Stamp version into package.json and manifest.json
-        run: node scripts/set-version.mjs "${{ steps.version.outputs.value }}"
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: node scripts/set-version.mjs "$VERSION"
 
       - name: Lint
         run: pnpm lint
@@ -62,9 +76,10 @@ jobs:
 
       - name: Extract changelog section
         id: changelog
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
         run: |
-          version="${{ steps.version.outputs.value }}"
-          version="${version#v}"
+          version="${VERSION#v}"
           # Compares the heading to the version exactly rather than by regex, so
           # the dots in a version cannot make it match the wrong section.
           awk -v v="$version" '

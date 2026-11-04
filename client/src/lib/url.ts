@@ -60,6 +60,31 @@ export function normalizeUrl(raw: string | undefined | null): string {
   return `${url.hostname}${url.port ? `:${url.port}` : ""}${url.pathname}${url.search}`;
 }
 
+/**
+ * The URL if it is one we are willing to navigate to, otherwise undefined.
+ *
+ * `normalizeUrl` above also rejects non-web schemes, but its result is the
+ * *matching* key — it is not the string anything opens. This is the guard for
+ * the opening side, and it has to be applied separately: a resource carries its
+ * original URL precisely so that it, rather than the canonical form, is what we
+ * navigate to. A record can arrive from a restored backup, where every field is
+ * whatever the file said, so "javascript:", "data:", "file:" and application
+ * schemes all have to be turned away before anything hands the string to
+ * window.open.
+ */
+export function safeHttpUrl(raw: string | undefined | null): string | undefined {
+  if (!raw) return undefined;
+
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return undefined;
+  }
+
+  return url.protocol === "http:" || url.protocol === "https:" ? url.href : undefined;
+}
+
 /** Host of a URL without the scheme or "www.", for display and grouping. */
 export function domainOf(raw: string | undefined | null): string {
   if (!raw) return "";

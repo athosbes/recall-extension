@@ -3,16 +3,23 @@ import type {
   MemoryRelationship,
   MemoryResource,
   MemorySnapshot,
+  ResourceFeedback,
   ResourceFilter,
+  ResourceType,
   SortOrder,
   ViewHistoryRecord,
 } from "@/types/memory";
-import { normalizeUrl } from "@/lib/url";
+import { domainOf, normalizeUrl, safeHttpUrl } from "@/lib/url";
 import { notifyMemoryChanged } from "@/lib/events";
 import { embedText, embeddingInputOf, hashText } from "@/lib/ai";
 
 const DATABASE_NAME = "recall-memory";
-const DATABASE_VERSION = 3;
+// 4 re-runs every resource through migrateResource, which validates field types
+// rather than only filling in absent ones. A row persisted before that — from a
+// restored backup carrying, say, a numeric createdAt — would otherwise keep
+// throwing in the UI on every load, and the only way to delete it is a UI that
+// has already crashed.
+const DATABASE_VERSION = 4;
 
 type StoreName = "resources" | "collections" | "relationships" | "view_history";
 
@@ -98,43 +105,133 @@ function createViewHistoryStore(database: IDBDatabase) {
   return store;
 }
 
-/** Fills in fields added since the record was written. Exported for tests. */
-export function migrateResource(raw: Partial<MemoryResource> & { id?: string }): MemoryResource | undefined {
-  if (!raw || typeof raw.id !== "string" || !raw.id) return undefined;
-  const url = raw.url ?? raw.source?.url ?? "";
-  const now = new Date().toISOString();
+// --- validation -------------------------------------------------------------
+
+const RESOURCE_TYPES = new Set<string>(["page", "document", "tool", "script", "note", "documentation"]);
+
+const EMBEDDING_KINDS = new Set<string>(["deterministic", "litert"]);
+
+const asString = (value: unknown, fallback = ""): string => (typeof value === "string" ? value : fallback);
+
+const asOptionalString = (value: unknown): string | undefined =>
+  typeof value === "string" ? value : undefined;
+
+const asStringArray = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+
+const asCount = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
+
+/**
+ * An ISO timestamp, and never one in the future.
+ *
+ * Import resolves a collision by keeping whichever record carries the later
+ * `updatedAt`, so a timestamp here is not merely descriptive — it decides which
+ * version of a page survives. A file claiming the year 9999 would win every one
+ * of those comparisons, so a date ahead of now is not honoured.
+ */
+function asTimestamp(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed) || parsed > Date.now()) return fallback;
+  return value;
+}
+
+/** A vector only if every element is a real number; a stale one is cheap to rebuild. */
+function asEmbedding(value: unknown): number[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const ok = value.every((entry) => typeof entry === "number" && Number.isFinite(entry));
+  return ok ? (value as number[]) : undefined;
+}
+
+function asFeedback(value: unknown): ResourceFeedback {
+  const row = (value ?? {}) as Record<string, unknown>;
   return {
-    id: raw.id,
-    name: raw.name ?? "Untitled",
-    type: raw.type ?? "page",
-    url: url || undefined,
-    normalizedUrl: raw.normalizedUrl ?? normalizeUrl(url),
-    description: raw.description ?? "",
-    whenToRemember: Array.isArray(raw.whenToRemember) ? raw.whenToRemember : [],
-    concepts: Array.isArray(raw.concepts) ? raw.concepts : [],
-    tags: Array.isArray(raw.tags) ? raw.tags : [],
-    collectionIds: Array.isArray(raw.collectionIds) ? raw.collectionIds : [],
-    notes: raw.notes ?? "",
-    screenshot: raw.screenshot,
+    useful: asCount(row.useful),
+    veryUseful: asCount(row.veryUseful),
+    notUseful: asCount(row.notUseful),
+  };
+}
+
+/**
+ * Brings a record up to the current shape, treating every field as hostile.
+ * Exported for tests.
+ *
+ * This runs on two kinds of row: ones this extension wrote in an older version,
+ * and ones that arrived in a restored backup — a file whose every byte is
+ * whatever its author chose. Filling in *missing* fields is enough for the
+ * first kind and not for the second: a field that is present but of the wrong
+ * type passes straight through to the UI and throws there instead, and because
+ * the row has been persisted by then, it throws again on every later load. So
+ * each field is checked rather than defaulted, and a row with no usable id is
+ * dropped.
+ *
+ * The two kinds differ on exactly one point, `trustStoredUrl` — see below.
+ */
+export function migrateResource(
+  raw: unknown,
+  { trustStoredUrl = false }: { trustStoredUrl?: boolean } = {},
+): MemoryResource | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const row = raw as Record<string, unknown>;
+
+  const id = asOptionalString(row.id);
+  if (!id) return undefined;
+
+  const source = (row.source ?? {}) as Record<string, unknown>;
+  const now = new Date().toISOString();
+
+  // A URL out of a backup is dropped unless it is one we would navigate to:
+  // that field is the extension's only navigation sink, and the file it came
+  // from chose every byte of it.
+  //
+  // A URL this extension already stored is kept exactly as it is. Someone may
+  // have bookmarked a local PDF, and a migration that quietly empties a field
+  // it does not like is data loss — which is the one thing a migration must
+  // never be. Nothing is lost by keeping it, because both sinks that navigate
+  // check the scheme for themselves.
+  const rawUrl = asString(row.url) || asString(source.url);
+  const url = trustStoredUrl ? rawUrl || undefined : safeHttpUrl(rawUrl);
+  const name = asString(row.name, "Untitled");
+  const createdAt = asTimestamp(row.createdAt, now);
+
+  return {
+    id,
+    name,
+    type: RESOURCE_TYPES.has(asString(row.type)) ? (row.type as ResourceType) : "page",
+    url,
+    // Derived, never taken from the row. This is the deduplication key, so a
+    // record that supplies one unrelated to its own URL could aim a merge at
+    // any entry in the library.
+    normalizedUrl: normalizeUrl(url),
+    description: asString(row.description),
+    whenToRemember: asStringArray(row.whenToRemember),
+    concepts: asStringArray(row.concepts),
+    tags: asStringArray(row.tags),
+    collectionIds: asStringArray(row.collectionIds),
+    notes: asString(row.notes),
+    screenshot: asOptionalString(row.screenshot),
     // Records captured through the popup's fallback paths had no source at all,
     // which used to crash the dashboard on render.
     source: {
-      title: raw.source?.title ?? raw.name ?? "",
-      url: raw.source?.url ?? url,
-      domain: raw.source?.domain ?? (url ? normalizeUrl(url).split("/")[0] : ""),
-      selection: raw.source?.selection,
-      savedAt: raw.source?.savedAt ?? raw.createdAt ?? now,
+      title: asString(source.title) || name,
+      url: url ?? "",
+      domain: asString(source.domain) || domainOf(url),
+      selection: asOptionalString(source.selection),
+      savedAt: asTimestamp(source.savedAt, createdAt),
     },
-    embedding: Array.isArray(raw.embedding) ? raw.embedding : undefined,
-    embeddingKind: raw.embeddingKind,
-    embeddingInputHash: raw.embeddingInputHash,
-    embeddingModel: raw.embeddingModel,
-    embeddingUpdatedAt: raw.embeddingUpdatedAt,
-    feedback: raw.feedback ?? { useful: 0, veryUseful: 0, notUseful: 0 },
-    createdAt: raw.createdAt ?? now,
-    updatedAt: raw.updatedAt ?? raw.createdAt ?? now,
-    lastViewedAt: raw.lastViewedAt,
-    viewCount: raw.viewCount ?? 0,
+    embedding: asEmbedding(row.embedding),
+    embeddingKind: EMBEDDING_KINDS.has(asString(row.embeddingKind))
+      ? (row.embeddingKind as MemoryResource["embeddingKind"])
+      : undefined,
+    embeddingInputHash: asOptionalString(row.embeddingInputHash),
+    embeddingModel: asOptionalString(row.embeddingModel),
+    embeddingUpdatedAt: asOptionalString(row.embeddingUpdatedAt),
+    feedback: asFeedback(row.feedback),
+    createdAt,
+    updatedAt: asTimestamp(row.updatedAt, createdAt),
+    lastViewedAt: asOptionalString(row.lastViewedAt),
+    viewCount: asCount(row.viewCount),
   };
 }
 
@@ -173,6 +270,35 @@ function rebuildStore<T>(
   };
 }
 
+/**
+ * Re-validates every resource already in the store, dropping any row that
+ * cannot be salvaged.
+ *
+ * Only for a store that already has its keyPath: when it does not,
+ * `rebuildStore` above is recreating it in this same transaction and runs every
+ * row through `migrateResource` on the way, so touching the store here as well
+ * would mean racing its callback for a store that is about to be deleted.
+ */
+function revalidateResources(database: IDBDatabase, transaction: IDBTransaction) {
+  if (!database.objectStoreNames.contains("resources")) return;
+
+  const store = transaction.objectStore("resources");
+  if (!store.keyPath) return;
+
+  const request = store.getAll();
+  request.onsuccess = () => {
+    for (const row of (request.result ?? []) as unknown[]) {
+      const migrated = migrateResource(row, { trustStoredUrl: true });
+      if (migrated) {
+        store.put(migrated);
+        continue;
+      }
+      const id = (row as { id?: unknown })?.id;
+      if (typeof id === "string" && id) store.delete(id);
+    }
+  };
+}
+
 export class IndexedDbRepository implements MemoryRepository {
   private databasePromise?: Promise<IDBDatabase>;
 
@@ -195,10 +321,14 @@ export class IndexedDbRepository implements MemoryRepository {
           const database = request.result;
           const transaction = request.transaction!;
 
-          rebuildStore(database, transaction, "resources", createResourceStore, migrateResource);
+          rebuildStore(database, transaction, "resources", createResourceStore, (row) =>
+            migrateResource(row, { trustStoredUrl: true }),
+          );
           rebuildStore(database, transaction, "collections", createCollectionStore, (row) => row);
           rebuildStore(database, transaction, "relationships", createRelationshipStore, (row) => row);
           rebuildStore(database, transaction, "view_history", createViewHistoryStore, (row) => row);
+
+          revalidateResources(database, transaction);
 
           // Stores for features that were never built, plus "settings", which
           // chrome.storage.local supersedes. Dropping them keeps the schema
@@ -435,6 +565,9 @@ export class IndexedDbRepository implements MemoryRepository {
    * Merges a backup into the current library rather than replacing it, matching
    * on the canonical URL so restoring a backup of a page you have since
    * re-captured does not leave you with two copies. The newer `updatedAt` wins.
+   *
+   * A matched record keeps its own identity — id, URL and creation date. Only
+   * the descriptive fields are taken from the file.
    */
   async importSnapshot(snapshot: unknown): Promise<{ added: number; merged: number }> {
     const parsed = parseSnapshot(snapshot);
@@ -457,7 +590,19 @@ export class IndexedDbRepository implements MemoryRepository {
       }
       const incomingIsNewer = new Date(incoming.updatedAt).getTime() > new Date(current.updatedAt).getTime();
       if (incomingIsNewer) {
-        toWrite.push({ ...incoming, id: current.id });
+        // A merge updates what a record *says*, never where it points. The file
+        // being restored is not necessarily one you exported: keeping the
+        // incoming URL here would let a crafted backup collide with an entry
+        // you already trust and quietly repoint it, inheriting that entry's id,
+        // its links and its place in the library while the only thing you are
+        // told is a count.
+        toWrite.push({
+          ...incoming,
+          id: current.id,
+          url: current.url,
+          normalizedUrl: current.normalizedUrl,
+          createdAt: current.createdAt,
+        });
         merged += 1;
       }
     }
@@ -494,7 +639,7 @@ export function parseSnapshot(value: unknown): {
   }
 
   const resources = rawResources
-    .map((row) => migrateResource(row as Partial<MemoryResource>))
+    .map((row) => migrateResource(row))
     .filter((row): row is MemoryResource => Boolean(row));
 
   if (!resources.length && rawResources.length) {

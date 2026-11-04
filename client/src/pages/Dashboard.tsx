@@ -7,6 +7,7 @@ import { useMemoryLibrary } from "@/hooks/useMemoryLibrary";
 import { createId, repository } from "@/lib/memory";
 import type { MemoryRelationship, MemoryResource } from "@/types/memory";
 import { diffLinks, relationshipsBetween } from "@/lib/links";
+import { safeHttpUrl } from "@/lib/url";
 import { LibraryView } from "@/pages/LibraryView";
 import { SearchView } from "@/pages/SearchView";
 import { SettingsView } from "@/pages/SettingsView";
@@ -42,12 +43,22 @@ export default function Dashboard() {
   }, [resources]);
 
   const openResource = useCallback(async (resource: MemoryResource, searchQuery = "") => {
+    // Checked at the point of navigation, not only where the record was
+    // written: a restored backup can carry any string in this field, and
+    // "javascript:", "file:" and application schemes all reach the handler
+    // Chrome would hand them to.
+    const target = resource.url ? safeHttpUrl(resource.url) : undefined;
+    if (resource.url && !target) {
+      toast.error("That entry does not point at a web address. Edit it to fix the link.");
+      return;
+    }
+
     try {
       await repository.recordResourceView(resource.id, searchQuery);
     } catch (cause) {
       console.error("[Recall] Could not record the view:", cause);
     }
-    if (resource.url) window.open(resource.url, "_blank", "noopener,noreferrer");
+    if (target) window.open(target, "_blank", "noopener,noreferrer");
   }, []);
 
   const deleteResource = useCallback(async (resource: MemoryResource) => {
@@ -128,14 +139,20 @@ export default function Dashboard() {
    */
   const saveResource = useCallback(
     async (resource: MemoryResource, linkedIds: Set<string>) => {
+      if (resource.url && !safeHttpUrl(resource.url)) {
+        toast.error("That URL is not an http or https address.");
+        return false;
+      }
       try {
         await repository.putResource(resource);
         const { added, removed } = await setLinks(resource, linkedIds);
         const linkNote =
           added || removed ? ` · ${added} link${added === 1 ? "" : "s"} added, ${removed} removed` : "";
         toast.success(`Saved${linkNote}`);
+        return true;
       } catch {
         toast.error("Could not save your changes.");
+        return false;
       }
     },
     [setLinks],
