@@ -112,6 +112,26 @@ The flip side of that is real: **if the browser profile goes, so does your libra
 Recall asks the browser for persistent storage and reminds you to back up weekly or
 every 50 captures, but exporting now and then is worth the ten seconds.
 
+### What a capture records
+
+The page's title, URL, `<meta>` description, declared keywords and top headings —
+and, when a page declares no description, its first substantial paragraph instead.
+On a page behind a login that last one is the first paragraph of _that_ page: a
+message, a figure from a dashboard, a line of a private document. It is stored in the
+record's description and it travels in your exports. It is also what makes a saved
+page recognisable six months later, which is why it is there — worth knowing about
+before you capture something you would not paste into a file.
+
+Every item on that list is written by the page, so Recall treats it as the page's
+claim rather than as a fact. A record saved without you seeing it — one-click save,
+or the right-click menu — ranks below one you have looked at, and lends none of its
+vocabulary to the subjects Recall uses to suggest tags and collections. Opening it
+and pressing **Save** settles that.
+
+Turning off **Review before saving** in the settings makes the toolbar icon a
+one-click save: the page goes in as the page describes itself, and you edit it later
+from the library if you want to.
+
 ---
 
 ## Development

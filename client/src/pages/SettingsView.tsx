@@ -6,6 +6,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { repository } from "@/lib/memory";
 import { downloadJson } from "@/lib/capture";
+import { CONFIRM_BEFORE_SAVE_DEFAULT, readConfirmBeforeSave, writeConfirmBeforeSave } from "@/lib/settings";
 import type { MemoryResource } from "@/types/memory";
 
 interface SettingsViewProps {
@@ -179,13 +180,10 @@ export function SettingsView({ resources }: SettingsViewProps) {
 }
 
 function ConfirmBeforeSaveToggle() {
-  const [enabled, setEnabled] = useState(true);
+  const [enabled, setEnabled] = useState(CONFIRM_BEFORE_SAVE_DEFAULT);
 
   useEffect(() => {
-    if (typeof chrome === "undefined" || !chrome.storage) return;
-    void chrome.storage.local.get("confirmBeforeSave").then((stored) => {
-      if (stored.confirmBeforeSave !== undefined) setEnabled(Boolean(stored.confirmBeforeSave));
-    });
+    void readConfirmBeforeSave().then(setEnabled);
   }, []);
 
   return (
@@ -195,7 +193,8 @@ function ConfirmBeforeSaveToggle() {
           Review before saving
         </Label>
         <p className="text-[10px] text-[#7a8c7b]">
-          Keep the capture form open so you can edit the suggestions. Turn it off to save in one click.
+          Keep the capture form open so you can edit the suggestions. Turn it off and clicking the Recall icon
+          saves the page straight away, with the name, description and tags the page supplies.
         </p>
       </div>
       <Switch
@@ -203,9 +202,7 @@ function ConfirmBeforeSaveToggle() {
         checked={enabled}
         onCheckedChange={async (checked) => {
           setEnabled(checked);
-          if (typeof chrome !== "undefined" && chrome.storage) {
-            await chrome.storage.local.set({ confirmBeforeSave: checked });
-          }
+          await writeConfirmBeforeSave(checked);
         }}
       />
     </div>

@@ -29,6 +29,11 @@ surfaces are:
   needs the network, that policy is the conversation to have first, and
   `scripts/validate-manifest.mjs` will fail the build until it happens.
 - Content injected into the dashboard or popup from captured page metadata.
+- Anything that lets a visited page decide what your library says about itself.
+  Titles, descriptions, keywords and headings are page-supplied and are used as
+  search and suggestion input, so length caps, the weighting of unreviewed
+  records, and what feeds the subject corpus are all load-bearing — see
+  `lib/retrieval.ts` and `lib/relatedness.ts`.
 
 ## What is not in scope
 

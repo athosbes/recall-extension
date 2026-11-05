@@ -11,6 +11,14 @@
 // question about the same kind of value, and because a sink that forgets to ask
 // is the whole of findings H3 and M1.
 
+// A block-list, which is the wrong shape for a security boundary but the right
+// shape here: the default has to be "keep the parameter", because dropping one
+// that mattered merges two different pages into one record.
+//
+// So this list holds only parameters that identify a *visitor*, never a
+// resource. `ref`, `source` and `si` used to be here and are not any more: all
+// three are load-bearing on real sites (`?source=` selects content on plenty of
+// them), and widening the key is not free — see the note on scheme below.
 const TRACKING_PARAMETERS = [
   /^utm_/,
   /^ga_/,
@@ -18,7 +26,7 @@ const TRACKING_PARAMETERS = [
   /^pk_/,
   /^hsa_/,
   /^_hs/,
-  /^(fbclid|gclid|dclid|gbraid|wbraid|msclkid|yclid|twclid|igshid|mkt_tok|ref|ref_src|source|si)$/,
+  /^(fbclid|gclid|dclid|gbraid|wbraid|msclkid|yclid|twclid|igshid|mkt_tok|ref_src)$/,
 ];
 
 const isTracking = (key: string) => {
@@ -62,8 +70,20 @@ export function normalizeUrl(raw: string | undefined | null): string {
     url.pathname = url.pathname.replace(/\/+$/, "");
   }
 
-  // The scheme is dropped so that http:// and https:// of the same page match.
-  return `${url.hostname}${url.port ? `:${url.port}` : ""}${url.pathname}${url.search}`;
+  // The scheme is part of the key.
+  //
+  // It used to be dropped, so that http:// and https:// of the same page would
+  // match. That is a convenience with a cost nobody priced: this key decides
+  // which saved record a capture lands *on top of*. Two pages that share a key
+  // are one record, and the one that saves second overwrites the first's URL
+  // and appends to its notes. Under http:// the page a user is looking at is
+  // whatever the network handed them, so merging it onto their https:// entry
+  // lets an attacker on the path edit a record they never touched.
+  //
+  // The cost of keeping the scheme is a second entry for a site that serves
+  // both and does not redirect — rare, and visible. The cost of dropping it is
+  // a silent merge, which is neither.
+  return `${url.protocol}//${url.hostname}${url.port ? `:${url.port}` : ""}${url.pathname}${url.search}`;
 }
 
 /**

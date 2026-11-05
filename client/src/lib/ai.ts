@@ -59,7 +59,18 @@ export function tokenize(text: string): string[] {
     .filter((token) => token.length > 1);
 }
 
-/** FNV-1a. Used both for embedding buckets and for change detection. */
+/**
+ * FNV-1a, for bucketing — and for nothing else.
+ *
+ * Thirty-two bits, no avalanche guarantee, and collisions are cheap to find on
+ * purpose. That is fine for the embedding buckets above, where two tokens
+ * sharing a bucket costs a little accuracy in a vector that only breaks ties.
+ *
+ * It is not fine anywhere a collision would decide something. Do not reach for
+ * this to compare records for identity, to check that content is unchanged in a
+ * way that matters, or for anything an adversary gets to choose the input to.
+ * `crypto.subtle.digest` is there for that and is no harder to call.
+ */
 export function hashText(text: string): number {
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i++) {
@@ -67,6 +78,24 @@ export function hashText(text: string): number {
     hash = Math.imul(hash, 0x01000193);
   }
   return hash >>> 0;
+}
+
+/**
+ * The key that decides whether a resource's stored embedding is still current.
+ *
+ * This used to be `hashText` on its own, which means two different edits whose
+ * text collided left the old vector in place with nothing to show that it had.
+ * Including the length does not make the key collision-proof — only a real
+ * digest would — but it does retire the cheap collisions, because a colliding
+ * pair now has to match in length as well. The embedding breaks ties in
+ * ranking and nothing else, so that is the proportionate amount of effort; the
+ * point of naming it is that the next person to need a change key reads this
+ * instead of reusing a 32-bit hash.
+ *
+ * Changing the format re-embeds every resource once, on its next save.
+ */
+export function embeddingKeyOf(text: string): string {
+  return `${text.length}:${hashText(text)}`;
 }
 
 /** The text a resource's embedding is derived from. */

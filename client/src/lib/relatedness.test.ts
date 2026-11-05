@@ -293,3 +293,42 @@ describe("explaining a correlation", () => {
     expect(related[0].sharedTerms).not.toContain("example");
   });
 });
+
+// The durable half of finding L1: terms from a saved page are weighted by how
+// rare they are across the library, and those weights drive the tags and the
+// collection suggested for every later capture. A page saved in one click, with
+// a <meta keywords> list of its choosing, could steer that long after it was
+// forgotten.
+describe("a record nobody reviewed steers nothing", () => {
+  const planted = makeResource({
+    id: "planted",
+    name: "Crypto airdrop wallet guide",
+    tags: ["airdrop", "wallet"],
+    concepts: ["airdrop eligibility"],
+    reviewed: false,
+  });
+
+  it("contributes no vocabulary to the corpus", () => {
+    const corpus = buildCorpus([...library, planted]);
+    expect(corpus.documentFrequency.get("airdrop")).toBeUndefined();
+    expect(corpus.contentTerms.has("airdrop")).toBe(false);
+    expect(corpus.size).toBe(library.length);
+  });
+
+  it("leaves the weights of everything else exactly as they were", () => {
+    const before = buildCorpus(library);
+    const after = buildCorpus([...library, planted]);
+    expect(after.idf.get("indexeddb")).toBe(before.idf.get("indexeddb"));
+    expect(after.documentFrequency.get("indexeddb")).toBe(before.documentFrequency.get("indexeddb"));
+  });
+
+  it("is still a page you saved, so it keeps its own terms and can be related", () => {
+    const corpus = buildCorpus([...library, planted]);
+    expect(corpus.vectors.get("planted")?.has("airdrop")).toBe(true);
+
+    const near = makeResource({ id: "near", name: "Crypto wallet recovery", reviewed: false });
+    const withNear = buildCorpus([...library, planted, near]);
+    const related = relatedTo(near, [...library, planted, near], withNear);
+    expect(related.map((item) => item.resource.id)).toContain("planted");
+  });
+});

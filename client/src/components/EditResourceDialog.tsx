@@ -111,7 +111,11 @@ export function EditResourceDialog({
     try {
       // Staying open on a refusal keeps the dialog's own promise: Cancel
       // discards your edits and nothing else does.
-      if (await onSave(draft, links)) onClose();
+      //
+      // Reviewed from here on: these fields have now been in front of someone
+      // who could change them, whoever typed them first. Ranking and the
+      // subject corpus discount a record only until that happens.
+      if (await onSave({ ...draft, reviewed: true }, links)) onClose();
     } finally {
       setSaving(false);
     }

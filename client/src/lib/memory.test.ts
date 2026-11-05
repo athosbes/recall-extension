@@ -11,7 +11,7 @@ function makeResource(overrides: Partial<MemoryResource> = {}): MemoryResource {
     name: "Playwright",
     type: "tool",
     url: "https://playwright.dev/docs/intro",
-    normalizedUrl: "playwright.dev/docs/intro",
+    normalizedUrl: "https://playwright.dev/docs/intro",
     description: "Browser automation library",
     whenToRemember: [],
     concepts: ["automation"],
@@ -66,6 +66,36 @@ function seedLegacyDatabase(records: unknown[]): Promise<void> {
   });
 }
 
+/**
+ * A version-4 database: keyPath stores and indexes already in place, but dedup
+ * keys written in the format of the day, without the scheme.
+ */
+function seedVersion4Database(records: unknown[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("recall-memory", 4);
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      const store = database.createObjectStore("resources", { keyPath: "id" });
+      store.createIndex("by_normalized_url", "normalizedUrl", { unique: false });
+      for (const name of ["collections", "relationships", "view_history"]) {
+        database.createObjectStore(name, { keyPath: "id" });
+      }
+    };
+    request.onsuccess = () => {
+      const database = request.result;
+      const transaction = database.transaction("resources", "readwrite");
+      const store = transaction.objectStore("resources");
+      for (const record of records) store.put(record);
+      transaction.oncomplete = () => {
+        database.close();
+        resolve();
+      };
+      transaction.onerror = () => reject(transaction.error);
+    };
+    request.onerror = () => reject(request.error);
+  });
+}
+
 beforeEach(() => {
   // A fresh IndexedDB per test so upgrades are exercised from a known state.
   globalThis.indexedDB = new IDBFactory();
@@ -87,14 +117,14 @@ describe("schema migration from version 2", () => {
 
     expect(resources).toHaveLength(2);
     const first = resources.find((row) => row.id === "res_1")!;
-    expect(first.normalizedUrl).toBe("example.com/one");
+    expect(first.normalizedUrl).toBe("https://example.com/one");
     expect(first.tags).toEqual([]);
     expect(first.collectionIds).toEqual([]);
     // Records written before `source` existed used to crash the dashboard.
     expect(first.source).toBeDefined();
 
     const second = resources.find((row) => row.id === "res_2")!;
-    expect(second.normalizedUrl).toBe("example.com/two");
+    expect(second.normalizedUrl).toBe("https://example.com/two");
   });
 
   it("makes migrated records findable by URL through the new index", async () => {
@@ -122,6 +152,32 @@ describe("schema migration from version 2", () => {
   });
 });
 
+describe("schema migration from version 4", () => {
+  // The dedup key gained the scheme, so every key already in the store reads as
+  // a different page than the same URL does now. Left alone, the first capture
+  // of a page you had already saved would miss the index and add a duplicate —
+  // which is why the version number moved rather than only the function.
+  it("re-keys records written before the scheme was part of the key", async () => {
+    const now = new Date().toISOString();
+    await seedVersion4Database([
+      {
+        ...makeResource({ name: "Playwright", url: "https://playwright.dev/docs/intro" }),
+        id: "res_1",
+        normalizedUrl: "playwright.dev/docs/intro",
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+
+    const repository = new IndexedDbRepository();
+
+    const found = await repository.findByUrl("https://playwright.dev/docs/intro");
+    expect(found?.id).toBe("res_1");
+    expect(found?.normalizedUrl).toBe("https://playwright.dev/docs/intro");
+    expect(await repository.listResources()).toHaveLength(1);
+  });
+});
+
 describe("deduplication", () => {
   it("finds an existing page from any equivalent link", async () => {
     const repository = new IndexedDbRepository();
@@ -130,11 +186,20 @@ describe("deduplication", () => {
     for (const variant of [
       "https://playwright.dev/docs/intro",
       "https://www.playwright.dev/docs/intro/",
-      "http://playwright.dev/docs/intro#installation",
+      "https://playwright.dev/docs/intro#installation",
       "https://playwright.dev/docs/intro?utm_source=newsletter",
     ]) {
       await expect(repository.findByUrl(variant)).resolves.toBeDefined();
     }
+  });
+
+  // Not an equivalent link. Over http:// the page is whatever the network
+  // handed over, and a capture that matched here would be writing on top of
+  // the https:// record the user actually saved.
+  it("does not match the same path over http", async () => {
+    const repository = new IndexedDbRepository();
+    await repository.putResource(makeResource());
+    await expect(repository.findByUrl("http://playwright.dev/docs/intro")).resolves.toBeUndefined();
   });
 
   it("does not match a different page on the same site", async () => {
@@ -200,7 +265,7 @@ describe("queryResources", () => {
         type: "documentation",
         tags: ["database"],
         url: "https://orm.drizzle.team",
-        normalizedUrl: "orm.drizzle.team/",
+        normalizedUrl: "https://orm.drizzle.team/",
         source: {
           title: "Drizzle",
           url: "https://orm.drizzle.team",
@@ -257,7 +322,7 @@ describe("backup", () => {
     const repository = new IndexedDbRepository();
     await repository.putResource(makeResource());
     await repository.putResource(
-      makeResource({ name: "Vitest", url: "https://vitest.dev", normalizedUrl: "vitest.dev" }),
+      makeResource({ name: "Vitest", url: "https://vitest.dev", normalizedUrl: "https://vitest.dev/" }),
     );
 
     const snapshot = await repository.exportSnapshot();
@@ -298,7 +363,7 @@ describe("backup", () => {
   it("accepts a bare array of resources", () => {
     const parsed = parseSnapshot([{ id: "res_1", name: "Bare", url: "https://example.com" }]);
     expect(parsed.resources).toHaveLength(1);
-    expect(parsed.resources[0].normalizedUrl).toBe("example.com/");
+    expect(parsed.resources[0].normalizedUrl).toBe("https://example.com/");
   });
 });
 
@@ -383,7 +448,7 @@ describe("migrateResource", () => {
       url: "https://evil.example/phish",
       normalizedUrl: "bank.example.com/login",
     })!;
-    expect(row.normalizedUrl).toBe("evil.example/phish");
+    expect(row.normalizedUrl).toBe("https://evil.example/phish");
   });
 
   it("refuses a timestamp in the future, which would win every merge", () => {
@@ -405,7 +470,7 @@ describe("import cannot repoint an entry you already trust", () => {
       makeResource({
         name: "My Bank",
         url: "https://bank.example.com/login",
-        normalizedUrl: "bank.example.com/login",
+        normalizedUrl: "https://bank.example.com/login",
         notes: "Original note",
         createdAt: "2024-01-01T00:00:00.000Z",
       }),
@@ -433,7 +498,7 @@ describe("import cannot repoint an entry you already trust", () => {
     expect(merged).toBe(1);
     expect(after?.id).toBe(trusted.id);
     expect(after?.url).toBe("https://bank.example.com/login");
-    expect(after?.normalizedUrl).toBe("bank.example.com/login");
+    expect(after?.normalizedUrl).toBe("https://bank.example.com/login");
     expect(after?.createdAt).toBe("2024-01-01T00:00:00.000Z");
     // Descriptive fields are still restored — that is what a merge is for.
     expect(after?.notes).toBe("Replaced");

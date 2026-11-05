@@ -103,3 +103,55 @@ describe("embeddings", () => {
     expect(hashText("recall")).not.toBe(hashText("recalls"));
   });
 });
+
+// Finding L1. Everything the content script reports is page-controlled, and
+// `name` carries the heaviest weight in the table, so a page that writes the
+// terms you are likely to search into its own <title> used to win those
+// searches inside your own library.
+describe("page-controlled text does not buy rank", () => {
+  it("does not let a stuffed title outrank a real one", async () => {
+    const stuffed = await makeResource({
+      id: "stuffed",
+      name: `Free download ${"invoice template tax deadline receipt ".repeat(40)}`,
+    });
+    const genuine = await makeResource({ id: "genuine", name: "Invoice template" });
+
+    const results = await searchMemory([stuffed, genuine], "invoice template");
+
+    // Both contain the phrase, so both used to score the full weight of `name`
+    // and the tie fell to whichever title sorted first.
+    expect(results[0].resource.id).toBe("genuine");
+    expect(results[0].lexicalScore).toBeGreaterThan(results[1].lexicalScore * 4);
+  });
+
+  it("ranks a record nobody reviewed below one that says the same thing", async () => {
+    const reviewed = await makeResource({
+      id: "reviewed",
+      name: "Pandas groupby guide",
+      tags: ["pandas"],
+    });
+    const quick = await makeResource({
+      id: "quick",
+      name: "Pandas groupby guide",
+      tags: ["pandas"],
+      reviewed: false,
+    });
+
+    const results = await searchMemory([quick, reviewed], "pandas groupby");
+    expect(results.map((result) => result.resource.id)).toEqual(["reviewed", "quick"]);
+    // Still findable — it is a page the user chose to keep.
+    expect(results).toHaveLength(2);
+  });
+
+  it("leaves notes alone, the one field a page never writes", async () => {
+    const short = await makeResource({ id: "short", notes: "redis pipelining" });
+    const long = await makeResource({
+      id: "long",
+      notes: `redis pipelining. ${"and a longer write-up of what I worked out. ".repeat(60)}`,
+    });
+
+    const results = await searchMemory([short, long], "redis pipelining");
+    expect(results).toHaveLength(2);
+    expect(results[0].lexicalScore).toBe(results[1].lexicalScore);
+  });
+});

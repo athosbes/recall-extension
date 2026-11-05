@@ -42,12 +42,31 @@
     };
   }
 
+  // Compared in JavaScript instead of being built into a selector.
+  //
+  // The selector used to be assembled by interpolation —
+  // `meta[name="${name}"], …` — and every caller passes a literal, which is the
+  // only reason it was never exploitable. It is still the wrong shape: the day
+  // an argument is derived from the page, a quote inside it either breaks the
+  // query or widens it to match a tag the page picked. Walking the meta tags
+  // has no such edge and keeps the original precedence exactly — first match in
+  // document order, whichever of the four attribute spellings it used.
   function getMetaContent(name) {
-    const element = document.querySelector(
-      `meta[name="${name}"], meta[property="og:${name}"], meta[property="${name}"], meta[name="twitter:${name}"]`,
-    );
-    const content = element?.getAttribute("content");
-    return content ? content.trim() : "";
+    const asName = new Set([name, `twitter:${name}`]);
+    const asProperty = new Set([name, `og:${name}`]);
+
+    for (const element of document.querySelectorAll("meta")) {
+      const attributeName = element.getAttribute("name");
+      const attributeProperty = element.getAttribute("property");
+      if (
+        (attributeName && asName.has(attributeName)) ||
+        (attributeProperty && asProperty.has(attributeProperty))
+      ) {
+        const content = element.getAttribute("content");
+        return content ? content.trim() : "";
+      }
+    }
+    return "";
   }
 
   function extractSnippet() {

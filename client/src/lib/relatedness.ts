@@ -231,21 +231,42 @@ function describe(resource: DraftResource) {
   return { terms, contentTerms };
 }
 
+/**
+ * Builds the corpus the whole subject layer is scored against.
+ *
+ * A record nobody reviewed gets a vector — it is still something the user
+ * saved, so it can be related to and found — but it contributes no vocabulary:
+ * no document frequency, no content terms, and it is not counted in `size`.
+ *
+ * That split is the durable half of the metadata-poisoning finding. Rank
+ * hijacking lasts as long as the offending record does; this does not. Term
+ * weights here come from how rare a term is across the library, and those
+ * weights drive the tags and the collection that get suggested for every
+ * *later* capture. One page saved in a single click, with a <meta keywords>
+ * list of its choosing, could seed vocabulary that files unrelated pages into
+ * a collection it picked, long after the page itself was forgotten. Evidence
+ * about what a library is about should come from records a person has looked
+ * at.
+ */
 export function buildCorpus(resources: MemoryResource[]): Corpus {
   const vectors = new Map<string, Map<string, number>>();
   const documentFrequency = new Map<string, number>();
   const contentTerms = new Set<string>();
+  let counted = 0;
 
   for (const resource of resources) {
     const { terms, contentTerms: own } = describe(resource);
     vectors.set(resource.id, terms);
+    if (resource.reviewed === false) continue;
+
+    counted += 1;
     for (const term of terms.keys()) {
       documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
     }
     for (const term of own) contentTerms.add(term);
   }
 
-  const size = resources.length;
+  const size = counted;
   const idf = new Map<string, number>();
   for (const [term, frequency] of documentFrequency) {
     // Smoothed, and floored at 0 so a term present in every resource adds nothing.

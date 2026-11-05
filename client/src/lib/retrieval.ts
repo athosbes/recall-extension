@@ -16,6 +16,45 @@ const WEIGHTS = {
 
 type Field = keyof typeof WEIGHTS;
 
+/**
+ * How long a field of this kind is when someone wrote it for a person to read.
+ *
+ * A field at or under its figure is scored as before. Past it, the match is
+ * worth proportionally less, and that is the whole defence against a stuffed
+ * title: `name` carries the heaviest weight in the table, a match anywhere in
+ * it used to be worth all of that weight, and the text is supplied by the page.
+ * Put four hundred likely search terms in a <title> and the page wins every one
+ * of those searches inside the user's own library. Dividing by the excess costs
+ * honest records nothing — a real title is nowhere near 140 characters — and
+ * makes the stuffed one worth about what a single term in it should be.
+ *
+ * `notes` and `url` are exempt. Notes are the one field a page never writes,
+ * and someone who keeps long notes should not be punished for it.
+ */
+const TYPICAL_LENGTH: Record<Field, number> = {
+  name: 140,
+  tags: 200,
+  concepts: 300,
+  description: 400,
+  notes: Number.POSITIVE_INFINITY,
+  url: Number.POSITIVE_INFINITY,
+};
+
+/** The fields a page fills in by itself. */
+const PAGE_FIELDS = new Set<Field>(["name", "description", "concepts", "tags"]);
+
+/**
+ * What a page-supplied field is worth on a record nobody has looked at.
+ *
+ * A one-click save and a context-menu save write the page's own title,
+ * description and tags with no human in between (see `reviewed` on
+ * MemoryResource). Those records stay searchable — they are things the user
+ * chose to keep — but they do not get to outrank a record whose text someone
+ * actually read. Opening such an entry and pressing Save in the edit dialog is
+ * all it takes to lift this.
+ */
+const UNREVIEWED_WEIGHT = 0.4;
+
 function fieldText(resource: MemoryResource, field: Field): string {
   switch (field) {
     case "name":
@@ -29,17 +68,25 @@ function fieldText(resource: MemoryResource, field: Field): string {
     case "notes":
       return resource.notes;
     case "url":
-      return `${resource.normalizedUrl} ${resource.source?.domain ?? ""}`;
+      // Without the scheme: it is in the key now, and "https" is not a term
+      // anybody is searching their library for.
+      return `${resource.normalizedUrl.replace(/^https?:\/\//, "")} ${resource.source?.domain ?? ""}`;
   }
 }
 
-function scoreField(haystack: string, query: string, terms: string[]): number {
+function scoreField(haystack: string, query: string, terms: string[], typical: number): number {
   if (!haystack) return 0;
   const lower = haystack.toLowerCase();
-  if (lower.includes(query)) return 1;
 
-  const hits = terms.filter((term) => lower.includes(term)).length;
-  return terms.length === 0 ? 0 : (hits / terms.length) * 0.6;
+  const raw = lower.includes(query)
+    ? 1
+    : terms.length === 0
+      ? 0
+      : (terms.filter((term) => lower.includes(term)).length / terms.length) * 0.6;
+  if (raw === 0) return 0;
+
+  const excess = Number.isFinite(typical) ? typical / Math.max(typical, haystack.length) : 1;
+  return raw * excess;
 }
 
 /**
@@ -62,10 +109,13 @@ export async function searchMemory(resources: MemoryResource[], rawQuery: string
     let lexicalScore = 0;
     const matchedFields: string[] = [];
 
+    const unreviewed = resource.reviewed === false;
+
     for (const field of Object.keys(WEIGHTS) as Field[]) {
-      const score = scoreField(fieldText(resource, field), query, terms);
+      const score = scoreField(fieldText(resource, field), query, terms, TYPICAL_LENGTH[field]);
       if (score > 0) {
-        lexicalScore += score * WEIGHTS[field];
+        const trust = unreviewed && PAGE_FIELDS.has(field) ? UNREVIEWED_WEIGHT : 1;
+        lexicalScore += score * WEIGHTS[field] * trust;
         matchedFields.push(field);
       }
     }

@@ -9,26 +9,49 @@ on:
         description: "Version to build, e.g. v1.2.0"
         required: true
 
-permissions:
-  contents: write
-
 jobs:
   release:
     name: Build and publish
     runs-on: ubuntu-latest
 
+    # On the job rather than on the workflow. There is one job today, so this
+    # changes nothing now — it changes what happens when somebody adds a
+    # second one, which would otherwise inherit write access to this
+    # repository without anybody having decided that it should.
+    permissions:
+      contents: write
+
     steps:
-      - uses: actions/checkout@v4
+      # Every action is pinned to a commit, not to a tag.
+      #
+      # A tag is a pointer its owner can move, so `@v4` means "whatever that
+      # account publishes next" — and these run with write access to this
+      # repository. Dependabot already watches github-actions here, so the pins
+      # arrive as reviewable pull requests rather than as drift nobody sees.
+      # The trailing comment is the tag each SHA was taken from; keep it in step
+      # when you bump one.
 
-      - uses: pnpm/action-setup@v4
+      # persist-credentials: false — the default leaves a usable token in
+      # .git/config for every later step in the job. This one installs
+      # dependencies, runs a build and runs tests, which is a lot of other
+      # people's code sharing a filesystem with a credential that can write to
+      # this repository. Nothing here pushes, so nothing here needs it.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: pnpm
 
+      # --ignore-scripts: no dependency's install hook runs in the job that
+      # holds contents: write. pnpm 10 blocks them by default already; saying
+      # it here keeps that true if the default or the allow-list changes.
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       # The ref reaches a shell here, and a git tag may legally contain "$",
       # backticks, ";" and "|" — only whitespace is forbidden, which brace
@@ -100,7 +123,7 @@ jobs:
           cat release-notes.md
 
       - name: Publish release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: Recall ${{ steps.version.outputs.value }}
           tag_name: ${{ steps.version.outputs.value }}

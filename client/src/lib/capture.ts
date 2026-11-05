@@ -1,5 +1,5 @@
 import type { MemoryResource, ResourceType } from "@/types/memory";
-import { createId } from "@/lib/memory";
+import { clampText, createId, LIMITS } from "@/lib/memory";
 import { domainOf, normalizeUrl } from "@/lib/url";
 
 export interface PageMetadata {
@@ -45,14 +45,29 @@ export async function readPageMetadata(tab: chrome.tabs.Tab): Promise<PageMetada
   }
 }
 
-/** Builds a complete resource from a tab and whatever the page told us. */
+/**
+ * Builds a complete resource from a tab and whatever the page told us.
+ *
+ * Every string with `metadata` behind it is page-controlled, so each one is cut to
+ * the same length the import path enforces. The import caps existed already;
+ * this path had none, which left `description` unbounded — a page could write a
+ * megabyte of chosen vocabulary into a record and from there into the subject
+ * corpus. A title or a description long enough to hit these caps is not a
+ * title or a description.
+ *
+ * The draft is marked unreviewed. Whoever shows it to the user flips that; a
+ * path that forgets then errs towards treating page text as page text, which
+ * is the direction that costs nothing.
+ */
 export function buildResourceDraft(tab: chrome.tabs.Tab, metadata: PageMetadata | undefined): MemoryResource {
   const now = new Date().toISOString();
   const url = metadata?.url || tab.url || "";
   const domain = metadata?.domain || domainOf(url);
-  const title = metadata?.title || tab.title || url || "Untitled";
+  const title = clampText(metadata?.title || tab.title || url || "Untitled", LIMITS.name);
 
-  const tags = metadata?.tags?.length ? metadata.tags : domain ? [domain.split(".")[0]] : [];
+  const pageTags = (metadata?.tags ?? []).slice(0, LIMITS.entries).map((tag) => clampText(tag, LIMITS.entry));
+  const tags = pageTags.length ? pageTags : domain ? [domain.split(".")[0]] : [];
+  const selection = metadata?.selection ? clampText(metadata.selection, LIMITS.description) : "";
 
   return {
     id: createId("res"),
@@ -60,17 +75,20 @@ export function buildResourceDraft(tab: chrome.tabs.Tab, metadata: PageMetadata 
     type: metadata?.type ?? "page",
     url: url || undefined,
     normalizedUrl: normalizeUrl(url),
-    description: metadata?.description || title,
+    description: clampText(metadata?.description || title, LIMITS.description),
     whenToRemember: [],
-    concepts: metadata?.concepts ?? [],
+    concepts: (metadata?.concepts ?? [])
+      .slice(0, LIMITS.entries)
+      .map((concept) => clampText(concept, LIMITS.entry)),
     tags,
     collectionIds: [],
-    notes: metadata?.selection ? `Selected text: "${metadata.selection}"` : "",
+    notes: selection ? `Selected text: "${selection}"` : "",
+    reviewed: false,
     source: {
       title,
       url,
       domain,
-      selection: metadata?.selection || undefined,
+      selection: selection || undefined,
       savedAt: now,
     },
     feedback: { useful: 0, veryUseful: 0, notUseful: 0 },

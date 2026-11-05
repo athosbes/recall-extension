@@ -5,7 +5,7 @@
 // cannot live in the popup, because clicking the page to drag closes the popup
 // and tears down its message port).
 
-import { repository, createId } from "@/lib/memory";
+import { clampText, createId, LIMITS, repository } from "@/lib/memory";
 import { onMemoryChanged } from "@/lib/events";
 import { domainOf, normalizeUrl } from "@/lib/url";
 import { PENDING_SCREENSHOT_KEY, type PendingScreenshot } from "@/lib/pending-screenshot";
@@ -90,6 +90,13 @@ onMemoryChanged(() => {
 
 // --- context menus ----------------------------------------------------------
 
+/**
+ * The context-menu equivalent of `buildResourceDraft`.
+ *
+ * Same caps, for the same reason: the title and the selection are the page's
+ * text, and this path has no form in front of it. Which is also why the record
+ * is marked unreviewed — nobody saw it before it was written.
+ */
 function buildResource(
   tab: chrome.tabs.Tab,
   overrides: Partial<MemoryResource> & { selection?: string },
@@ -97,23 +104,26 @@ function buildResource(
   const now = new Date().toISOString();
   const url = tab.url ?? "";
   const domain = domainOf(url);
+  const title = clampText(overrides.name ?? tab.title ?? url, LIMITS.name);
+  const selection = overrides.selection ? clampText(overrides.selection, LIMITS.description) : undefined;
   return {
     id: createId("res"),
-    name: overrides.name ?? tab.title ?? url,
+    name: title,
     type: "page",
     url: url || undefined,
     normalizedUrl: normalizeUrl(url),
-    description: overrides.description ?? tab.title ?? "",
+    description: clampText(overrides.description ?? tab.title ?? "", LIMITS.description),
     whenToRemember: [],
     concepts: [],
     tags: domain ? [domain.split(".")[0]] : [],
     collectionIds: [],
-    notes: overrides.selection ? `Selected text: "${overrides.selection}"` : "",
+    notes: selection ? `Selected text: "${selection}"` : "",
+    reviewed: false,
     source: {
-      title: tab.title ?? "",
+      title: clampText(tab.title ?? "", LIMITS.name),
       url,
       domain,
-      selection: overrides.selection,
+      selection,
       savedAt: now,
     },
     feedback: { useful: 0, veryUseful: 0, notUseful: 0 },
@@ -129,13 +139,19 @@ async function captureTab(tab: chrome.tabs.Tab, selection?: string) {
   const existing = await repository.findByUrl(tab.url);
 
   if (existing) {
-    const note = selection ? `Selected text: "${selection}"` : "";
+    // Appending to a record that is already there, so the cap applies to the
+    // result as well as to the piece: this path can be taken repeatedly on
+    // the same entry. `reviewed` is carried over untouched — a page cannot
+    // promote its own record by being saved again, or demote one of yours.
+    const note = selection ? `Selected text: "${clampText(selection, LIMITS.description)}"` : "";
     await repository.putResource({
       ...existing,
-      notes:
+      notes: clampText(
         note && !existing.notes.includes(note)
           ? [existing.notes, note].filter(Boolean).join("\n\n")
           : existing.notes,
+        LIMITS.notes,
+      ),
     });
     return;
   }

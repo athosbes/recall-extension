@@ -12,15 +12,22 @@ import type {
 } from "@/types/memory";
 import { domainOf, normalizeUrl, safeHttpUrl, safeImageDataUrl } from "@/lib/url";
 import { notifyMemoryChanged } from "@/lib/events";
-import { embedText, embeddingInputOf, hashText } from "@/lib/ai";
+import { embedText, embeddingInputOf, embeddingKeyOf } from "@/lib/ai";
 
 const DATABASE_NAME = "recall-memory";
-// 4 re-runs every resource through migrateResource, which validates field types
-// rather than only filling in absent ones. A row persisted before that — from a
-// restored backup carrying, say, a numeric createdAt — would otherwise keep
-// throwing in the UI on every load, and the only way to delete it is a UI that
-// has already crashed.
-const DATABASE_VERSION = 4;
+// Bumped whenever stored rows have to be read again rather than merely read
+// differently, because the upgrade is the only place that happens: every row
+// goes back through migrateResource there.
+//
+// 4 — validate field types on rows persisted before that validation existed. A
+//     row from a restored backup carrying, say, a numeric createdAt would
+//     otherwise keep throwing in the UI on every load, and the only way to
+//     delete it is a UI that has already crashed.
+// 5 — re-derive normalizedUrl. The dedup key now carries the scheme (see
+//     lib/url.ts), so keys written before this read as a different page than
+//     the same URL does now. Without the re-derivation every page already in
+//     the library would be saved a second time the next time it is captured.
+const DATABASE_VERSION = 5;
 
 type StoreName = "resources" | "collections" | "relationships" | "view_history";
 
@@ -132,7 +139,7 @@ const EMBEDDING_KINDS = new Set<string>(["deterministic", "litert"]);
  * They apply only to rows out of a file. A row out of our own database keeps
  * whatever we previously accepted — see `migrateResource`.
  */
-const LIMITS = {
+export const LIMITS = {
   /** Identity, so an over-long one is rejected rather than cut: see `asId`. */
   id: 200,
   name: 500,
@@ -168,7 +175,8 @@ const asString = (value: unknown, fallback = ""): string => (typeof value === "s
 const asOptionalString = (value: unknown): string | undefined =>
   typeof value === "string" ? value : undefined;
 
-const clampText = (value: string, max: number): string => (value.length > max ? value.slice(0, max) : value);
+export const clampText = (value: string, max: number): string =>
+  value.length > max ? value.slice(0, max) : value;
 
 const asText = (value: unknown, max: number, fallback = ""): string =>
   clampText(asString(value, fallback), max);
@@ -341,6 +349,10 @@ export function migrateResource(
     tags: asStringArray(row.tags, cap(LIMITS.entries), cap(LIMITS.entry)),
     collectionIds: asStringArray(row.collectionIds, cap(LIMITS.entries), cap(LIMITS.id)),
     notes: asText(row.notes, cap(LIMITS.notes)),
+    // A ranking hint, not a boundary: a backup that lies about this is a
+    // backup that wrote every other field too, so there is nothing here to
+    // defend. It exists for the capture paths, which do know.
+    reviewed: typeof row.reviewed === "boolean" ? row.reviewed : undefined,
     // Always checked, never merely capped: see the note above on why dropping
     // this cannot lose anything a user made.
     screenshot: asScreenshot(row.screenshot),
@@ -618,9 +630,15 @@ export class IndexedDbRepository implements MemoryRepository {
    * than being re-derived for every resource on every keystroke at search time.
    */
   async putResource(resource: MemoryResource): Promise<MemoryResource> {
-    const normalizedUrl = resource.normalizedUrl || normalizeUrl(resource.url);
+    // Derived from the URL, not taken from the record. A resource reaching here
+    // may have been read out of the store before an upgrade re-keyed it, or
+    // handed over by a caller that built it by hand; in both cases the URL is
+    // the fact and the key is a function of it. The stored value is the
+    // fallback only for a row whose URL is one normalizeUrl will not key
+    // (a note with no URL, or a file:// path preserved from an old backup).
+    const normalizedUrl = normalizeUrl(resource.url) || resource.normalizedUrl;
     const embeddingInput = embeddingInputOf(resource);
-    const embeddingInputHash = String(hashText(embeddingInput));
+    const embeddingInputHash = embeddingKeyOf(embeddingInput);
 
     let { embedding, embeddingKind, embeddingModel, embeddingUpdatedAt } = resource;
     if (!embedding?.length || resource.embeddingInputHash !== embeddingInputHash) {

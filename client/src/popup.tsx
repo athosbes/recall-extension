@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { repository } from "@/lib/memory";
 import { buildResourceDraft, downloadJson, readPageMetadata, relativeTime } from "@/lib/capture";
 import { matchPendingScreenshot, PENDING_SCREENSHOT_KEY } from "@/lib/pending-screenshot";
+import { readConfirmBeforeSave } from "@/lib/settings";
 import { normalizeUrl, safeImageDataUrl } from "@/lib/url";
 import type { Collection, MemoryResource, ResourceType } from "@/types/memory";
 import { Button } from "@/components/ui/button";
@@ -49,6 +50,18 @@ async function takePendingScreenshot(tab: chrome.tabs.Tab | undefined) {
   return match;
 }
 
+/**
+ * Counts a capture towards the backup reminder.
+ *
+ * At module scope because two paths save a new page now — the form, and the
+ * one-click save below — and the count has to move for both.
+ */
+async function bumpCaptureCount() {
+  const { capturesSinceBackup } = await chrome.storage.local.get("capturesSinceBackup");
+  const count = typeof capturesSinceBackup === "number" ? capturesSinceBackup : 0;
+  await chrome.storage.local.set({ capturesSinceBackup: count + 1 });
+}
+
 const RESOURCE_TYPES: { value: ResourceType; label: string }[] = [
   { value: "page", label: "Web page" },
   { value: "documentation", label: "Documentation" },
@@ -74,6 +87,8 @@ function Popup() {
   const [existing, setExisting] = useState<MemoryResource | undefined>();
   /** Where an attached crop was taken, so the thumbnail can say. */
   const [screenshotFrom, setScreenshotFrom] = useState<string | undefined>();
+  /** Set when the one-click path saved without ever showing the form. */
+  const [savedWithoutReview, setSavedWithoutReview] = useState<string | undefined>();
 
   const update = useCallback(
     (patch: Partial<MemoryResource>) => setDraft((current) => (current ? { ...current, ...patch } : current)),
@@ -82,6 +97,9 @@ function Popup() {
 
   useEffect(() => {
     async function initialise() {
+      // The one-click path closes the window itself; dropping the spinner
+      // first would flash an editable form over a record already written.
+      let closing = false;
       try {
         if (typeof chrome === "undefined" || !chrome.tabs) {
           setDraft(buildResourceDraft({} as chrome.tabs.Tab, undefined));
@@ -120,11 +138,36 @@ function Popup() {
         if (pending.status === "ready") fresh.screenshot = pending.dataUrl;
 
         setDraft(fresh);
+
+        // "Review before saving", turned off.
+        //
+        // This is the reader that setting never had: it was written by a switch
+        // in Settings and read by nothing, so turning it off changed no
+        // behaviour whatsoever while promising one-click saving. Either the
+        // control had to go or this had to exist.
+        //
+        // The record keeps `reviewed: false` from buildResourceDraft, because
+        // that is precisely what happened — nobody saw the title, description
+        // or tags the page supplied before they were stored.
+        if (!fresh.normalizedUrl || !fresh.name.trim()) return;
+        if (await readConfirmBeforeSave()) return;
+
+        try {
+          await repository.putResource(fresh);
+          await bumpCaptureCount();
+          closing = true;
+          setSavedWithoutReview(fresh.name);
+          setTimeout(() => window.close(), 1600);
+        } catch (quickSaveError) {
+          // Falling through leaves the form on screen, which is where someone
+          // whose save just failed wants to be.
+          console.error("[Recall] One-click save failed:", quickSaveError);
+        }
       } catch (error) {
         console.error("[Recall] Capture failed:", error);
         toast.error("Could not read this page.");
       } finally {
-        setLoading(false);
+        if (!closing) setLoading(false);
       }
     }
     void initialise();
@@ -167,12 +210,11 @@ function Popup() {
       toast.error("Give this a name first.");
       return;
     }
-    await persist(draft, existing ? "Updated in Recall" : "Saved to Recall");
-    if (!existing) {
-      const { capturesSinceBackup } = await chrome.storage.local.get("capturesSinceBackup");
-      const count = typeof capturesSinceBackup === "number" ? capturesSinceBackup : 0;
-      await chrome.storage.local.set({ capturesSinceBackup: count + 1 });
-    }
+    // The form was on screen and this is the user pressing Save, so whatever
+    // the page asserted has now been seen by someone who can correct it. That
+    // is the whole of what `reviewed` records.
+    await persist({ ...draft, reviewed: true }, existing ? "Updated in Recall" : "Saved to Recall");
+    if (!existing) await bumpCaptureCount();
   };
 
   /** Deliberate opt-out of dedup, for a page whose content genuinely changed. */
@@ -180,7 +222,7 @@ function Popup() {
     if (!draft) return;
     const metadata = tab ? await readPageMetadata(tab) : undefined;
     const fresh = buildResourceDraft(tab ?? ({} as chrome.tabs.Tab), metadata);
-    await persist({ ...fresh, notes: draft.notes, tags: draft.tags }, "Saved as a new entry");
+    await persist({ ...fresh, notes: draft.notes, tags: draft.tags, reviewed: true }, "Saved as a new entry");
   };
 
   const handleCaptureArea = async () => {
@@ -206,6 +248,23 @@ function Popup() {
   // an existing record can have come out of a backup.
   const screenshot = safeImageDataUrl(draft?.screenshot);
 
+  // One-click saving means the only chance to say what was written is here.
+  // Writing to the library and closing in silence is the behaviour that makes
+  // people distrust a capture tool.
+  if (savedWithoutReview) {
+    return (
+      <div className="flex h-[280px] w-[400px] flex-col items-center justify-center gap-3 bg-[#FBF8F1] px-8 text-[#314239]">
+        <CheckCircle2 size={32} className="text-[#597c62]" />
+        <p className="font-serif text-lg font-bold">Saved to Recall</p>
+        <p className="line-clamp-2 text-center text-xs text-[#597c62]">{savedWithoutReview}</p>
+        <p className="text-center text-[10px] text-[#7a8c7b]">
+          Saved straight away because “Review before saving” is off. The name, description and tags came from
+          the page — edit them any time in the library.
+        </p>
+      </div>
+    );
+  }
+
   if (loading || !draft) {
     return (
       <div className="flex h-[500px] w-[400px] items-center justify-center bg-[#FBF8F1]">
@@ -216,8 +275,6 @@ function Popup() {
 
   return (
     <div className="max-h-[600px] w-[400px] overflow-y-auto bg-[#FBF8F1] p-6 font-sans text-[#314239]">
-      <Toaster position="top-center" />
-
       <header className="mb-5 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <img src="icons/icon-32.png" alt="" className="h-8 w-8 rounded" />
@@ -245,7 +302,7 @@ function Popup() {
         </div>
       ) : (
         <div className="mb-4 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-[#7a8c7b]">
-          <Sparkles size={12} /> Suggestions from this page
+          <Sparkles size={12} /> This page filled these in — worth a look
         </div>
       )}
 
@@ -474,4 +531,16 @@ function Popup() {
 }
 
 const container = document.getElementById("popup-root");
-if (container) createRoot(container).render(<Popup />);
+// The Toaster is a sibling of Popup, not a child of its main branch.
+//
+// Inside, it mounted only once the capture form rendered — so the one message
+// that fires before then, "a screenshot from <domain> is waiting", was
+// published to a Toaster that did not exist yet and was never seen. Here it is
+// mounted for as long as the popup is, through every branch Popup returns.
+if (container)
+  createRoot(container).render(
+    <>
+      <Toaster position="top-center" />
+      <Popup />
+    </>,
+  );

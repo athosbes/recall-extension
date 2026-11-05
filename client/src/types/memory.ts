@@ -31,6 +31,17 @@ export interface MemoryResource {
   /** Collections this resource belongs to; a resource may be in several. */
   collectionIds: string[];
   notes: string;
+  /**
+   * False when nobody saw what was written: a one-click save, or the context
+   * menu. Everything in such a record except the notes was asserted by the
+   * page, so ranking and the subject corpus treat it as a weaker source — see
+   * lib/retrieval.ts and lib/relatedness.ts.
+   *
+   * Absent on everything saved before the distinction existed, and that counts
+   * as reviewed. Demoting a library the user already has, to defend against
+   * someone else's page, would be the wrong trade.
+   */
+  reviewed?: boolean;
   /** Base64 PNG of an optional captured screen region. */
   screenshot?: string;
   source: CaptureContext;
