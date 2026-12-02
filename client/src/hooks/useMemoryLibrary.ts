@@ -13,19 +13,24 @@ export function useMemoryLibrary() {
   const [resources, setResources] = useState<MemoryResource[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [relationships, setRelationships] = useState<MemoryRelationship[]>([]);
+  /** Resource ids that have a screenshot stored. See hooks/useScreenshot.ts. */
+  const [screenshotIds, setScreenshotIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>();
 
   const reload = useCallback(async () => {
     try {
-      const [nextResources, nextCollections, nextRelationships] = await Promise.all([
+      const [nextResources, nextCollections, nextRelationships, nextScreenshotIds] = await Promise.all([
         repository.listResources(),
         repository.listCollections(),
         repository.listRelationships(),
+        // Keys only, so knowing which cards have an image costs almost nothing.
+        repository.listScreenshotIds(),
       ]);
       setResources(nextResources);
       setCollections(nextCollections);
       setRelationships(nextRelationships);
+      setScreenshotIds(new Set(nextScreenshotIds));
       setError(undefined);
     } catch (cause) {
       console.error("[Recall] Could not read your library:", cause);
@@ -47,5 +52,15 @@ export function useMemoryLibrary() {
   /** resource id → the ids you have linked it to by hand, in both directions. */
   const confirmedLinks = useMemo(() => buildLinkIndex(relationships), [relationships]);
 
-  return { resources, collections, relationships, corpus, confirmedLinks, loading, error, reload };
+  return {
+    resources,
+    collections,
+    relationships,
+    screenshotIds,
+    corpus,
+    confirmedLinks,
+    loading,
+    error,
+    reload,
+  };
 }

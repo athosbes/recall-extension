@@ -4,7 +4,12 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist/**", "node_modules/**", "coverage/**"] },
+  // `.claude/**` holds the worktrees Claude Code checks out for parallel
+  // sessions. They are copies of this repository at another commit, so linting
+  // them reports the same files twice — and reports them wrongly, because the
+  // `files` patterns below are relative to the repository root and do not match
+  // a path nested under a worktree.
+  { ignores: ["dist/**", "node_modules/**", "coverage/**", ".claude/**"] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

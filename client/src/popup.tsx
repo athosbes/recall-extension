@@ -5,7 +5,8 @@ import { buildResourceDraft, downloadJson, readPageMetadata, relativeTime } from
 import { matchPendingScreenshot, PENDING_SCREENSHOT_KEY } from "@/lib/pending-screenshot";
 import { readConfirmBeforeSave } from "@/lib/settings";
 import { normalizeUrl, safeImageDataUrl } from "@/lib/url";
-import type { Collection, MemoryResource, ResourceType } from "@/types/memory";
+import type { Collection, MemoryResource, PortableResource, ResourceType } from "@/types/memory";
+import { imageToDataUrl } from "@/lib/image";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -82,7 +83,13 @@ function Popup() {
   const [tab, setTab] = useState<chrome.tabs.Tab | undefined>();
   const [collections, setCollections] = useState<Collection[]>([]);
   const [library, setLibrary] = useState<MemoryResource[]>([]);
-  const [draft, setDraft] = useState<MemoryResource | undefined>();
+  /**
+   * Portable, not a bare row: in this form the record and its screenshot are
+   * one thing the user edits and saves together, so the draft carries the image
+   * inline as a data URL — a pending crop arrives as one, and a stored image is
+   * read back into one below.
+   */
+  const [draft, setDraft] = useState<PortableResource | undefined>();
   /** The record already in the library for this URL, when there is one. */
   const [existing, setExisting] = useState<MemoryResource | undefined>();
   /** Where an attached crop was taken, so the thumbnail can say. */
@@ -91,7 +98,8 @@ function Popup() {
   const [savedWithoutReview, setSavedWithoutReview] = useState<string | undefined>();
 
   const update = useCallback(
-    (patch: Partial<MemoryResource>) => setDraft((current) => (current ? { ...current, ...patch } : current)),
+    (patch: Partial<PortableResource>) =>
+      setDraft((current) => (current ? { ...current, ...patch } : current)),
     [],
   );
 
@@ -129,12 +137,19 @@ function Popup() {
         const saved = activeTab?.url ? await repository.findByUrl(activeTab.url) : undefined;
         if (saved) {
           setExisting(saved);
-          setDraft(pending.status === "ready" ? { ...saved, screenshot: pending.dataUrl } : saved);
+          // A crop taken just now wins; otherwise the stored image is read out
+          // of its own store and re-encoded, because this form holds one value.
+          const stored = pending.status === "ready" ? undefined : await repository.getScreenshot(saved.id);
+          setDraft({
+            ...saved,
+            screenshot:
+              pending.status === "ready" ? pending.dataUrl : stored ? imageToDataUrl(stored) : undefined,
+          });
           return;
         }
 
         const metadata = activeTab ? await readPageMetadata(activeTab) : undefined;
-        const fresh = buildResourceDraft(activeTab ?? ({} as chrome.tabs.Tab), metadata);
+        const fresh: PortableResource = buildResourceDraft(activeTab ?? ({} as chrome.tabs.Tab), metadata);
         if (pending.status === "ready") fresh.screenshot = pending.dataUrl;
 
         setDraft(fresh);
@@ -153,7 +168,7 @@ function Popup() {
         if (await readConfirmBeforeSave()) return;
 
         try {
-          await repository.putResource(fresh);
+          await repository.putPortableResource(fresh);
           await bumpCaptureCount();
           closing = true;
           setSavedWithoutReview(fresh.name);
@@ -191,10 +206,12 @@ function Popup() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [corpus, library, collections, existing, draft?.name, draft?.collectionIds.length]);
 
-  const persist = async (resource: MemoryResource, message: string) => {
+  const persist = async (resource: PortableResource, message: string) => {
     setSaving(true);
     try {
-      await repository.putResource(resource);
+      // The one write that treats the row and the screenshot as a single
+      // decision — which is what pressing Save in this form is.
+      await repository.putPortableResource(resource);
       toast.success(message);
       setTimeout(() => window.close(), 900);
     } catch (error) {

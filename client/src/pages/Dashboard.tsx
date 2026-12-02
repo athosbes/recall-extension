@@ -15,8 +15,17 @@ import { SettingsView } from "@/pages/SettingsView";
 type Tab = "library" | "search" | "settings";
 
 export default function Dashboard() {
-  const { resources, collections, relationships, corpus, confirmedLinks, loading, error, reload } =
-    useMemoryLibrary();
+  const {
+    resources,
+    collections,
+    relationships,
+    screenshotIds,
+    corpus,
+    confirmedLinks,
+    loading,
+    error,
+    reload,
+  } = useMemoryLibrary();
   const [tab, setTab] = useState<Tab>("library");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<MemoryResource | undefined>();
@@ -63,12 +72,16 @@ export default function Dashboard() {
 
   const deleteResource = useCallback(async (resource: MemoryResource) => {
     try {
-      await repository.deleteResource(resource.id);
+      // What was deleted comes back from the call, which is what the undo puts
+      // back: the row the view handed us carries neither the screenshot nor the
+      // links that went with it, and re-saving it was quietly dropping both.
+      const deleted = await repository.deleteResource(resource.id);
       toast.success(`Removed “${resource.name}”`, {
         action: {
           label: "Undo",
           onClick: () => {
-            void repository.putResource(resource).catch(() => toast.error("Could not restore it."));
+            if (!deleted) return;
+            void repository.restoreResource(deleted).catch(() => toast.error("Could not restore it."));
           },
         },
       });
@@ -209,6 +222,7 @@ export default function Dashboard() {
           <LibraryView
             resources={resources}
             collections={collections}
+            screenshotIds={screenshotIds}
             corpus={corpus}
             confirmedLinks={confirmedLinks}
             onToggleLink={toggleLink}
@@ -225,6 +239,7 @@ export default function Dashboard() {
           <SearchView
             resources={resources}
             collections={collections}
+            screenshotIds={screenshotIds}
             query={query}
             onQueryChange={setQuery}
             onOpen={openResource}

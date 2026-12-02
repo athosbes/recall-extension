@@ -3,11 +3,14 @@ import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { ResourceCard } from "@/components/ResourceCard";
 import { searchMemory } from "@/lib/retrieval";
+import { repository } from "@/lib/memory";
 import type { Collection, MemoryResource, SearchResult } from "@/types/memory";
 
 interface SearchViewProps {
   resources: MemoryResource[];
   collections: Collection[];
+  /** Resource ids with a screenshot; a card loads one only if it is in here. */
+  screenshotIds: Set<string>;
   query: string;
   onQueryChange: (query: string) => void;
   onOpen: (resource: MemoryResource, query: string) => void;
@@ -18,6 +21,7 @@ interface SearchViewProps {
 export function SearchView({
   resources,
   collections,
+  screenshotIds,
   query,
   onQueryChange,
   onOpen,
@@ -36,7 +40,9 @@ export function SearchView({
 
     let cancelled = false;
     const timer = setTimeout(() => {
-      void searchMemory(resources, query).then((next) => {
+      // The loader is what keeps a keystroke off every vector in the library:
+      // only the records that matched on words get one read for them.
+      void searchMemory(resources, query, (ids) => repository.getEmbeddings(ids)).then((next) => {
         if (!cancelled) setResults(next);
       });
     }, 150);
@@ -93,6 +99,7 @@ export function SearchView({
               key={result.resource.id}
               resource={result.resource}
               collections={collections}
+              hasScreenshot={screenshotIds.has(result.resource.id)}
               matchedFields={result.matchedFields}
               onOpen={(resource) => onOpen(resource, query)}
               onEdit={onEdit}

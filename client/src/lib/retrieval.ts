@@ -90,19 +90,36 @@ function scoreField(haystack: string, query: string, terms: string[], typical: n
 }
 
 /**
- * Ranks resources against a query. Lexical matching leads; the stored embedding
- * only separates results that score alike, because the default embedder is a
- * hashed bag of words with no real semantics behind it.
+ * Where the vectors come from.
  *
- * Embeddings are read from the resource, never computed here — they are written
- * once at save time by `putResource`.
+ * Passed in rather than imported, so this module stays a function of its
+ * arguments and so the caller decides what a lookup costs. Omit it and search
+ * is purely lexical, which is what the tests use.
  */
-export async function searchMemory(resources: MemoryResource[], rawQuery: string): Promise<SearchResult[]> {
+export type EmbeddingLoader = (ids: string[]) => Promise<Map<string, number[]>>;
+
+/**
+ * Ranks resources against a query. Lexical matching decides what matches; the
+ * stored embedding only separates results that score alike, because the default
+ * embedder is a hashed bag of words with no real semantics behind it.
+ *
+ * Vectors are loaded for the records that matched on words, and for no others —
+ * they used to be carried on every row and scored against the whole library on
+ * every keystroke. The one behaviour that changes with them: a record with *no*
+ * lexical match could previously reach the results on its vector alone, and in
+ * a 128-bucket hash of a bag of words that is a collision rather than a
+ * discovery. Anything that matched a field is still ranked on the total, so a
+ * weak match the vector lifts over the bar is still lifted over it.
+ */
+export async function searchMemory(
+  resources: MemoryResource[],
+  rawQuery: string,
+  loadEmbeddings?: EmbeddingLoader,
+): Promise<SearchResult[]> {
   const query = rawQuery.trim().toLowerCase();
   if (!query) return [];
 
   const terms = tokenize(query);
-  const queryVector = await embedText(query);
   const results: SearchResult[] = [];
 
   for (const resource of resources) {
@@ -120,15 +137,38 @@ export async function searchMemory(resources: MemoryResource[], rawQuery: string
       }
     }
 
-    const semanticScore = resource.embedding?.length
-      ? cosineSimilarity(queryVector, resource.embedding) * 2
-      : 0;
+    // Anything with a signal is a candidate. The bar is applied below, after
+    // the vector has had its say, because that is where it was applied before
+    // the vectors moved out of the row.
+    if (lexicalScore <= 0) continue;
 
-    const score = lexicalScore + semanticScore;
-    if (score < 1) continue;
-
-    results.push({ resource, score, lexicalScore, semanticScore, matchedFields });
+    results.push({ resource, score: lexicalScore, lexicalScore, semanticScore: 0, matchedFields });
   }
 
-  return results.sort((a, b) => b.score - a.score || a.resource.name.localeCompare(b.resource.name));
+  const ranked = loadEmbeddings ? await scoreSemantically(results, query, loadEmbeddings) : results;
+  return ranked
+    .filter((result) => result.score >= 1)
+    .sort((a, b) => b.score - a.score || a.resource.name.localeCompare(b.resource.name));
+}
+
+/** Adds the tie-breaking vector score to results that already matched. */
+async function scoreSemantically(
+  results: SearchResult[],
+  query: string,
+  loadEmbeddings: EmbeddingLoader,
+): Promise<SearchResult[]> {
+  if (!results.length) return results;
+
+  const vectors = await loadEmbeddings(results.map((result) => result.resource.id));
+  if (!vectors.size) return results;
+
+  // After the lookup, so a query that matched nothing embeds nothing.
+  const queryVector = await embedText(query);
+
+  return results.map((result) => {
+    const vector = vectors.get(result.resource.id);
+    if (!vector?.length) return result;
+    const semanticScore = cosineSimilarity(queryVector, vector) * 2;
+    return { ...result, semanticScore, score: result.lexicalScore + semanticScore };
+  });
 }

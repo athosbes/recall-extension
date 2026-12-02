@@ -12,8 +12,29 @@ All notable changes to Recall are documented here. The format follows
   Recall**. The record notes which site the link was found on, since a bare address is
   not much to recognise six months later.
 
+### Changed
+
+- **Screenshots and embeddings moved off the resource row into stores of their own.**
+  IndexedDB has no projection — `getAll()` returns whole records — so every context
+  read every screenshot in the library to show a view that was never going to draw one.
+  For 300 records of which 100 carry a 180 KB screenshot, what the popup and the
+  dashboard read on open went from 24.00 MB to 0.42 MB. A database written by an earlier
+  version is upgraded in place, decoding each image out of base64 on the way; a backup
+  file is unchanged and still version 2, because it has always carried both fields
+  inline on each resource.
+- **A search reads the vectors of the records that matched, and no others.** The cosine
+  used to run against every vector in the library on every keystroke. One behaviour
+  changes with it: a record with no word in common with the query could previously reach
+  the results on its vector alone, which in a 128-bucket hash of a bag of words is a
+  collision rather than a discovery. Anything that matches a field is still ranked on
+  the total, so a weak match the vector lifts over the bar is still lifted over it.
+
 ### Fixed
 
+- **"Undo" after a delete put back less than the delete took.** It re-saved the row the
+  view was holding, which left the links to that page gone for good — and, once the
+  screenshot moved off the row, the image too. A delete now hands back everything it
+  removed, and the undo restores all of it.
 - **The link entry in the context menu saved the wrong page.** One menu item was
   registered for both the page and the link contexts, and the handler read the tab's own
   URL either way — so "Save this page to Recall" over a link read the wrong thing and

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { searchMemory } from "./retrieval";
 import { embedText, embeddingInputOf, hashText } from "./ai";
+import { repository } from "./memory";
 import type { MemoryResource } from "@/types/memory";
 
 async function makeResource(overrides: Partial<MemoryResource>): Promise<MemoryResource> {
@@ -23,7 +24,18 @@ async function makeResource(overrides: Partial<MemoryResource>): Promise<MemoryR
     updatedAt: now,
     ...overrides,
   };
-  return { ...base, embedding: await embedText(embeddingInputOf(base)) };
+  // No vector on the row: they live in their own store now, and a search loads
+  // the ones it needs through the loader it is given. See lib/memory.ts.
+  return base;
+}
+
+/** Stands in for the repository's loader, embedding on demand. */
+async function vectorsFor(resources: MemoryResource[]): Promise<Map<string, number[]>> {
+  const vectors = new Map<string, number[]>();
+  for (const resource of resources) {
+    vectors.set(resource.id, await embedText(embeddingInputOf(resource)));
+  }
+  return vectors;
 }
 
 describe("searchMemory", () => {
@@ -79,13 +91,45 @@ describe("searchMemory", () => {
     await expect(searchMemory(resources, "   ")).resolves.toEqual([]);
   });
 
-  it("does not compute embeddings while searching", async () => {
+  it("ranks on words alone when no vectors are on offer", async () => {
     // A resource with no stored vector must still be searchable lexically; the
     // semantic component simply contributes nothing.
-    const bare = { ...(await makeResource({ id: "a", name: "Redis caching" })), embedding: undefined };
-    const results = await searchMemory([bare], "redis");
+    const results = await searchMemory([await makeResource({ id: "a", name: "Redis caching" })], "redis");
     expect(results).toHaveLength(1);
     expect(results[0].semanticScore).toBe(0);
+  });
+
+  it("asks for the vectors of the records that matched, and no others", async () => {
+    const resources = [
+      await makeResource({ id: "a", name: "Redis caching" }),
+      await makeResource({ id: "b", name: "Something else entirely" }),
+    ];
+
+    const asked: string[][] = [];
+    const results = await searchMemory(resources, "redis", async (ids) => {
+      asked.push(ids);
+      return vectorsFor(resources.filter((resource) => ids.includes(resource.id)));
+    });
+
+    // The reason the loader exists: one lookup, for the one candidate, instead
+    // of a cosine against every vector in the library on every keystroke.
+    expect(asked).toEqual([["a"]]);
+    expect(results[0].semanticScore).toBeGreaterThan(0);
+    expect(results[0].score).toBeGreaterThan(results[0].lexicalScore);
+  });
+
+  it("does not let a vector alone put a record in the results", async () => {
+    // It could before, and in a 128-bucket hash of a bag of words that is a
+    // collision rather than a discovery.
+    const resources = [await makeResource({ id: "a", name: "Redis caching" })];
+    const results = await searchMemory(resources, "kubernetes", () => vectorsFor(resources));
+    expect(results).toEqual([]);
+  });
+
+  it("reads its vectors through the repository", async () => {
+    // The wiring the dashboard uses, exercised once: an empty ask must not
+    // reach the store at all.
+    await expect(repository.getEmbeddings([])).resolves.toEqual(new Map());
   });
 });
 
@@ -116,7 +160,12 @@ describe("page-controlled text does not buy rank", () => {
     });
     const genuine = await makeResource({ id: "genuine", name: "Invoice template" });
 
-    const results = await searchMemory([stuffed, genuine], "invoice template");
+    // With the loader, as the dashboard runs it: the penalty cuts the stuffed
+    // title to roughly what one term in it is worth, and the vector is what
+    // keeps the record in the results at all rather than what ranks it.
+    const results = await searchMemory([stuffed, genuine], "invoice template", () =>
+      vectorsFor([stuffed, genuine]),
+    );
 
     // Both contain the phrase, so both used to score the full weight of `name`
     // and the tie fell to whichever title sorted first.

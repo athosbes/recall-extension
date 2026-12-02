@@ -3,6 +3,7 @@ import type {
   MemoryRelationship,
   MemoryResource,
   MemorySnapshot,
+  PortableResource,
   RelationshipType,
   ResourceFeedback,
   ResourceFilter,
@@ -11,6 +12,7 @@ import type {
   ViewHistoryRecord,
 } from "@/types/memory";
 import { domainOf, normalizeUrl, safeHttpUrl, safeImageDataUrl } from "@/lib/url";
+import { asStoredImage, dataUrlToImage, imageToDataUrl, type StoredImage } from "@/lib/image";
 import { notifyMemoryChanged } from "@/lib/events";
 import { embedText, embeddingInputOf, embeddingKeyOf } from "@/lib/ai";
 
@@ -27,9 +29,26 @@ const DATABASE_NAME = "recall-memory";
 //     lib/url.ts), so keys written before this read as a different page than
 //     the same URL does now. Without the re-derivation every page already in
 //     the library would be saved a second time the next time it is captured.
-const DATABASE_VERSION = 5;
+// 6 — move screenshots and embeddings off the resource row into stores of
+//     their own. Every row has to be read to be rewritten without them, and
+//     the images have to be decoded out of base64 into bytes on the way.
+const DATABASE_VERSION = 6;
 
-type StoreName = "resources" | "collections" | "relationships" | "view_history";
+type StoreName =
+  "resources" | "collections" | "relationships" | "view_history" | "screenshots" | "embeddings";
+
+/** A stored vector, in the store that exists so nothing reads it by accident. */
+interface StoredEmbedding {
+  id: string;
+  vector: number[];
+}
+
+/** The three stores one resource occupies, for the code that writes all of them. */
+interface ResourceStores {
+  resources: IDBObjectStore;
+  screenshots: IDBObjectStore;
+  embeddings: IDBObjectStore;
+}
 
 /**
  * Storage contract for Recall.
@@ -42,9 +61,20 @@ export interface MemoryRepository {
   listResources(): Promise<MemoryResource[]>;
   getResource(id: string): Promise<MemoryResource | undefined>;
   findByUrl(url: string): Promise<MemoryResource | undefined>;
+  /** Writes the row. A screenshot already stored for it is left alone. */
   putResource(resource: MemoryResource): Promise<MemoryResource>;
-  deleteResource(id: string): Promise<void>;
+  /** Writes the row and its screenshot as one decision: no screenshot removes it. */
+  putPortableResource(resource: PortableResource): Promise<MemoryResource>;
+  /** Returns everything it removed, so an undo can put all of it back. */
+  deleteResource(id: string): Promise<DeletedResource | undefined>;
+  restoreResource(deleted: DeletedResource): Promise<void>;
   queryResources(filter: ResourceFilter, sort: SortOrder): Promise<MemoryResource[]>;
+
+  /** The ids that have one, so the views know which cards to load an image for. */
+  listScreenshotIds(): Promise<string[]>;
+  getScreenshot(id: string): Promise<StoredImage | undefined>;
+  /** The vectors for the resources a search is about to rank, and no others. */
+  getEmbeddings(ids: string[]): Promise<Map<string, number[]>>;
 
   listCollections(): Promise<Collection[]>;
   putCollection(collection: Collection): Promise<void>;
@@ -59,6 +89,18 @@ export interface MemoryRepository {
 
   exportSnapshot(): Promise<MemorySnapshot>;
   importSnapshot(snapshot: unknown): Promise<{ added: number; merged: number; rejected: number }>;
+}
+
+/**
+ * A deleted resource, whole, so that "Undo" means it.
+ *
+ * Deleting takes the record, its screenshot and every link that pointed at it.
+ * Restoring the row alone — which is all the undo used to do — left the links
+ * gone for good and, once the screenshot moved out of the row, the image too.
+ */
+export interface DeletedResource {
+  resource: PortableResource;
+  relationships: MemoryRelationship[];
 }
 
 function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
@@ -111,6 +153,26 @@ function createViewHistoryStore(database: IDBDatabase) {
   const store = database.createObjectStore("view_history", { keyPath: "id" });
   store.createIndex("by_viewed_at", "viewedAt", { unique: false });
   return store;
+}
+
+/**
+ * The two stores that exist because IndexedDB has no projection.
+ *
+ * `getAll()` hands back whole records, so there is no way to ask the resources
+ * store for everything *except* the screenshot. A library of two thousand
+ * records of which a third carry a screenshot is upwards of a hundred megabytes
+ * and about a third of a second of deserialization — paid by the popup before
+ * it draws its form, and by the dashboard on every load and after every write,
+ * to read fields that neither of them was going to look at. Keyed by the
+ * resource id, so the row stays the index and these stay out of the way until
+ * something actually renders an image or ranks a search.
+ */
+function createScreenshotStore(database: IDBDatabase) {
+  return database.createObjectStore("screenshots", { keyPath: "id" });
+}
+
+function createEmbeddingStore(database: IDBDatabase) {
+  return database.createObjectStore("embeddings", { keyPath: "id" });
 }
 
 // --- validation -------------------------------------------------------------
@@ -304,11 +366,14 @@ function asFeedback(value: unknown): ResourceFeedback {
  *   because both sinks that navigate check the scheme for themselves and nothing
  *   we wrote is oversized.
  *
- * The exceptions are `embedding` and `screenshot`, which are constrained in both
- * directions: the first is derived and recomputed on the next write, and the
- * second can only ever have been produced by `cropDataUrl`. Neither can lose
- * anything a user typed, so both can be dropped on sight — which is what repairs
- * a row that was poisoned before this validator existed.
+ * The two large fields are not its business. A row in the store has neither —
+ * they live in stores of their own — so they are read by
+ * `migratePortableResource` below, which is what the import boundary and the
+ * upgrade transaction use. Both are still constrained in both directions when
+ * they are read: an embedding is derived and recomputed on the next write, and
+ * a screenshot can only ever have been produced by `cropDataUrl`. Neither can
+ * lose anything a user typed, so both can be dropped on sight — which is what
+ * repairs a row that was poisoned before this validator existed.
  */
 export function migrateResource(
   raw: unknown,
@@ -353,9 +418,6 @@ export function migrateResource(
     // backup that wrote every other field too, so there is nothing here to
     // defend. It exists for the capture paths, which do know.
     reviewed: typeof row.reviewed === "boolean" ? row.reviewed : undefined,
-    // Always checked, never merely capped: see the note above on why dropping
-    // this cannot lose anything a user made.
-    screenshot: asScreenshot(row.screenshot),
     // Records captured through the popup's fallback paths had no source at all,
     // which used to crash the dashboard on render.
     source: {
@@ -366,7 +428,6 @@ export function migrateResource(
         typeof source.selection === "string" ? asText(source.selection, cap(LIMITS.description)) : undefined,
       savedAt: asTimestamp(source.savedAt, createdAt),
     },
-    embedding: asEmbedding(row.embedding),
     embeddingKind: EMBEDDING_KINDS.has(asString(row.embeddingKind))
       ? (row.embeddingKind as MemoryResource["embeddingKind"])
       : undefined,
@@ -378,6 +439,29 @@ export function migrateResource(
     updatedAt: asTimestamp(row.updatedAt, createdAt),
     lastViewedAt: asOptionalString(row.lastViewedAt),
     viewCount: asCount(row.viewCount),
+  };
+}
+
+/**
+ * A record with its two large fields, validated the same way the row is.
+ *
+ * This is the shape that arrives in a backup file and the shape that version 5
+ * and earlier stored on the row itself, which is why the upgrade reads records
+ * through here: it is the one function that still looks for `screenshot` and
+ * `embedding` on an incoming object.
+ */
+export function migratePortableResource(
+  raw: unknown,
+  options: { stored?: boolean } = {},
+): PortableResource | undefined {
+  const resource = migrateResource(raw, options);
+  if (!resource) return undefined;
+
+  const row = raw as Record<string, unknown>;
+  return {
+    ...resource,
+    screenshot: asScreenshot(row.screenshot),
+    embedding: asEmbedding(row.embedding),
   };
 }
 
@@ -459,12 +543,13 @@ function asViewHistory(value: unknown): ViewHistoryRecord | undefined {
  * the request callback still runs within it, which is what makes
  * delete-then-recreate under the same name safe.
  */
-function rebuildStore<T>(
+function rebuildStore(
   database: IDBDatabase,
   transaction: IDBTransaction,
   name: StoreName,
   create: (database: IDBDatabase) => IDBObjectStore,
-  migrate: (row: T) => unknown,
+  /** Where a buffered row goes. The caller decides, because a resource goes to three stores. */
+  write: (row: unknown, store: IDBObjectStore) => void,
 ) {
   if (!database.objectStoreNames.contains(name)) {
     create(database);
@@ -476,14 +561,39 @@ function rebuildStore<T>(
 
   const request = existing.getAll();
   request.onsuccess = () => {
-    const rows = (request.result ?? []) as T[];
+    const rows = (request.result ?? []) as unknown[];
     database.deleteObjectStore(name);
     const store = create(database);
-    for (const row of rows) {
-      const migrated = migrate(row);
-      if (migrated) store.put(migrated);
-    }
+    for (const row of rows) write(row, store);
   };
+}
+
+/**
+ * Writes one record across the three stores it occupies, and says whether it
+ * survived validation.
+ *
+ * The only place that knows the split, because both paths into the upgrade
+ * transaction need it: `rebuildStore` re-inserting the rows of a store that had
+ * no keyPath, and `revalidateResources` rewriting rows that already had one. A
+ * record reaching here was written by some older version of this extension, so
+ * the large fields are read off it before it is stored without them.
+ *
+ * A screenshot that will not decode is dropped and its record kept. It is the
+ * one field that can go without losing anything a person made, and an upgrade
+ * that aborted over a single bad image would leave a library nobody can open.
+ */
+function writeResourceRecord(stores: ResourceStores, raw: unknown): boolean {
+  const portable = migratePortableResource(raw, { stored: true });
+  if (!portable) return false;
+
+  const { screenshot, embedding, ...resource } = portable;
+  stores.resources.put(resource);
+
+  const image = screenshot ? dataUrlToImage(screenshot) : undefined;
+  if (image) stores.screenshots.put({ id: resource.id, ...image });
+  if (embedding?.length) stores.embeddings.put({ id: resource.id, vector: embedding });
+
+  return true;
 }
 
 /**
@@ -501,14 +611,20 @@ function revalidateResources(database: IDBDatabase, transaction: IDBTransaction)
   const store = transaction.objectStore("resources");
   if (!store.keyPath) return;
 
+  const stores: ResourceStores = {
+    resources: store,
+    screenshots: transaction.objectStore("screenshots"),
+    embeddings: transaction.objectStore("embeddings"),
+  };
+
   const request = store.getAll();
   request.onsuccess = () => {
     for (const row of (request.result ?? []) as unknown[]) {
-      const migrated = migrateResource(row, { stored: true });
-      if (migrated) {
-        store.put(migrated);
-        continue;
-      }
+      // Also what moves a version 5 row's screenshot and embedding into their
+      // own stores. On a database that has already been through version 6
+      // there is nothing on the row to move, and this is the re-validation it
+      // always was.
+      if (writeResourceRecord(stores, row)) continue;
       const id = (row as { id?: unknown })?.id;
       if (typeof id === "string" && id) store.delete(id);
     }
@@ -552,12 +668,29 @@ export class IndexedDbRepository implements MemoryRepository {
           const database = request.result;
           const transaction = request.transaction!;
 
-          rebuildStore(database, transaction, "resources", createResourceStore, (row) =>
-            migrateResource(row, { stored: true }),
+          // First, because everything below writes into them.
+          if (!database.objectStoreNames.contains("screenshots")) createScreenshotStore(database);
+          if (!database.objectStoreNames.contains("embeddings")) createEmbeddingStore(database);
+
+          rebuildStore(database, transaction, "resources", createResourceStore, (row, store) => {
+            writeResourceRecord(
+              {
+                resources: store,
+                screenshots: transaction.objectStore("screenshots"),
+                embeddings: transaction.objectStore("embeddings"),
+              },
+              row,
+            );
+          });
+          rebuildStore(database, transaction, "collections", createCollectionStore, (row, store) =>
+            store.put(row),
           );
-          rebuildStore(database, transaction, "collections", createCollectionStore, (row) => row);
-          rebuildStore(database, transaction, "relationships", createRelationshipStore, (row) => row);
-          rebuildStore(database, transaction, "view_history", createViewHistoryStore, (row) => row);
+          rebuildStore(database, transaction, "relationships", createRelationshipStore, (row, store) =>
+            store.put(row),
+          );
+          rebuildStore(database, transaction, "view_history", createViewHistoryStore, (row, store) =>
+            store.put(row),
+          );
 
           revalidateResources(database, transaction);
 
@@ -630,6 +763,44 @@ export class IndexedDbRepository implements MemoryRepository {
    * than being re-derived for every resource on every keystroke at search time.
    */
   async putResource(resource: MemoryResource): Promise<MemoryResource> {
+    const stored = await this.writeResource(resource);
+    notifyMemoryChanged();
+    return stored;
+  }
+
+  /**
+   * The row and its screenshot as one write.
+   *
+   * The capture form is the one place where the two are a single decision: the
+   * user sees both and presses Save once, so a form with no image showing is
+   * an instruction to remove the one that was there. Everywhere else writes
+   * the row with `putResource` and leaves the image alone — a view holding a
+   * row it got from `listResources` has no screenshot to write back, and must
+   * not be able to delete one by saving a change of name.
+   */
+  async putPortableResource(resource: PortableResource): Promise<MemoryResource> {
+    // `embedding` is destructured away rather than passed through: the vector is
+    // derived and `writeResource` owns it, so one riding along on the row would
+    // put back exactly the weight this split took off.
+    const { screenshot, embedding: _embedding, ...row } = resource;
+    const stored = await this.writeResource(row);
+
+    const image = screenshot ? dataUrlToImage(screenshot) : undefined;
+    if (image) await this.put("screenshots", { id: stored.id, ...image });
+    else await this.remove("screenshots", stored.id);
+
+    notifyMemoryChanged();
+    return stored;
+  }
+
+  /**
+   * The row and its vector, in one transaction and without broadcasting.
+   *
+   * Private because every caller above it has to decide what happens to the
+   * screenshot, and a write that silently left that question unanswered is the
+   * one way this split can lose data.
+   */
+  private async writeResource(resource: MemoryResource): Promise<MemoryResource> {
     // Derived from the URL, not taken from the record. A resource reaching here
     // may have been read out of the store before an upgrade re-keyed it, or
     // handed over by a caller that built it by hand; in both cases the URL is
@@ -640,9 +811,19 @@ export class IndexedDbRepository implements MemoryRepository {
     const embeddingInput = embeddingInputOf(resource);
     const embeddingInputHash = embeddingKeyOf(embeddingInput);
 
-    let { embedding, embeddingKind, embeddingModel, embeddingUpdatedAt } = resource;
-    if (!embedding?.length || resource.embeddingInputHash !== embeddingInputHash) {
-      embedding = await embedText(embeddingInput);
+    let { embeddingKind, embeddingModel, embeddingUpdatedAt } = resource;
+
+    // Whether the stored vector is still current, answered without reading a
+    // vector: the hash of the text it came from is on the row, and the second
+    // question — is there one at all — is a key count rather than a value. That
+    // count is what stops a record restored from a file that carried a hash but
+    // no vector from never being given one.
+    const current =
+      resource.embeddingInputHash === embeddingInputHash ? await this.countKey("embeddings", resource.id) : 0;
+
+    let vector: number[] | undefined;
+    if (!current) {
+      vector = await embedText(embeddingInput);
       embeddingKind = "deterministic";
       embeddingModel = "deterministic-v1";
       embeddingUpdatedAt = new Date().toISOString();
@@ -651,7 +832,6 @@ export class IndexedDbRepository implements MemoryRepository {
     const stored: MemoryResource = {
       ...resource,
       normalizedUrl,
-      embedding,
       embeddingKind,
       embeddingModel,
       embeddingUpdatedAt,
@@ -659,25 +839,131 @@ export class IndexedDbRepository implements MemoryRepository {
       updatedAt: new Date().toISOString(),
     };
 
-    await this.put("resources", stored);
+    const database = await this.database();
+    const transaction = database.transaction(["resources", "embeddings"], "readwrite");
+    transaction.objectStore("resources").put(stored);
+    if (vector) {
+      transaction.objectStore("embeddings").put({ id: stored.id, vector } satisfies StoredEmbedding);
+    }
+    await transactionDone(transaction);
+
     // The first thing saved is what makes eviction protection worth asking for.
     void this.requestPersistence();
-    notifyMemoryChanged();
     return stored;
   }
 
-  async deleteResource(id: string): Promise<void> {
+  async deleteResource(id: string): Promise<DeletedResource | undefined> {
+    // Read whole before it goes, so the undo has something to put back.
+    const resource = await this.getPortableResource(id);
+
     const database = await this.database();
-    const transaction = database.transaction(["resources", "relationships"], "readwrite");
+    const transaction = database.transaction(
+      ["resources", "relationships", "screenshots", "embeddings"],
+      "readwrite",
+    );
     transaction.objectStore("resources").delete(id);
-    const relationships = (await requestToPromise(
+    transaction.objectStore("screenshots").delete(id);
+    transaction.objectStore("embeddings").delete(id);
+
+    const all = (await requestToPromise(
       transaction.objectStore("relationships").getAll(),
     )) as MemoryRelationship[];
-    relationships
-      .filter((item) => item.sourceId === id || item.targetId === id)
-      .forEach((item) => transaction.objectStore("relationships").delete(item.id));
+    const relationships = all.filter((item) => item.sourceId === id || item.targetId === id);
+    for (const item of relationships) transaction.objectStore("relationships").delete(item.id);
+
     await transactionDone(transaction);
     notifyMemoryChanged();
+    return resource ? { resource, relationships } : undefined;
+  }
+
+  /** Puts back everything `deleteResource` took, links and image included. */
+  async restoreResource({ resource, relationships }: DeletedResource): Promise<void> {
+    const { screenshot, embedding, ...row } = resource;
+
+    const database = await this.database();
+    const transaction = database.transaction(
+      ["resources", "relationships", "screenshots", "embeddings"],
+      "readwrite",
+    );
+    transaction.objectStore("resources").put(row);
+
+    const image = screenshot ? dataUrlToImage(screenshot) : undefined;
+    if (image) transaction.objectStore("screenshots").put({ id: row.id, ...image });
+    if (embedding?.length) {
+      transaction.objectStore("embeddings").put({ id: row.id, vector: embedding } satisfies StoredEmbedding);
+    }
+    for (const relationship of relationships) {
+      transaction.objectStore("relationships").put(relationship);
+    }
+
+    await transactionDone(transaction);
+    notifyMemoryChanged();
+  }
+
+  /** A resource with its large fields inline: for a backup, or for an undo. */
+  private async getPortableResource(id: string): Promise<PortableResource | undefined> {
+    const resource = await this.getResource(id);
+    if (!resource) return undefined;
+
+    const [image, embedding] = await Promise.all([
+      this.getScreenshot(id),
+      this.get<StoredEmbedding>("embeddings", id),
+    ]);
+
+    return {
+      ...resource,
+      screenshot: image ? imageToDataUrl(image) : undefined,
+      embedding: asEmbedding(embedding?.vector),
+    };
+  }
+
+  private async countKey(store: StoreName, key: IDBValidKey): Promise<number> {
+    const database = await this.database();
+    const transaction = database.transaction(store, "readonly");
+    return requestToPromise(transaction.objectStore(store).count(key));
+  }
+
+  // --- screenshots and vectors ----------------------------------------------
+
+  /**
+   * Which resources have a screenshot, as keys alone.
+   *
+   * `getAllKeys` reads no values, so this stays a few kilobytes on a library
+   * whose images are hundreds of megabytes — which is the whole point of the
+   * split. The views use it to decide which cards should load an image at all.
+   */
+  async listScreenshotIds(): Promise<string[]> {
+    const database = await this.database();
+    const transaction = database.transaction("screenshots", "readonly");
+    return (await requestToPromise(transaction.objectStore("screenshots").getAllKeys())) as string[];
+  }
+
+  async getScreenshot(id: string): Promise<StoredImage | undefined> {
+    return asStoredImage(await this.get<unknown>("screenshots", id));
+  }
+
+  /**
+   * The vectors for the resources named, and no others.
+   *
+   * Search asks for the candidates it has already matched on words, which is
+   * what keeps a keystroke off every vector in the library.
+   */
+  async getEmbeddings(ids: string[]): Promise<Map<string, number[]>> {
+    const found = new Map<string, number[]>();
+    if (!ids.length) return found;
+
+    const database = await this.database();
+    const transaction = database.transaction("embeddings", "readonly");
+    const store = transaction.objectStore("embeddings");
+
+    const rows = await Promise.all(
+      ids.map((id) => requestToPromise(store.get(id)) as Promise<StoredEmbedding | undefined>),
+    );
+    for (const row of rows) {
+      const vector = asEmbedding(row?.vector);
+      if (row && vector) found.set(row.id, vector);
+    }
+    return found;
   }
 
   async queryResources(filter: ResourceFilter, sort: SortOrder): Promise<MemoryResource[]> {
@@ -783,17 +1069,40 @@ export class IndexedDbRepository implements MemoryRepository {
   // --- backup ---------------------------------------------------------------
 
   async exportSnapshot(): Promise<MemorySnapshot> {
-    const [resources, collections, relationships, viewHistory] = await Promise.all([
+    const [resources, collections, relationships, viewHistory, screenshots, embeddings] = await Promise.all([
       this.listResources(),
       this.listCollections(),
       this.listRelationships(),
       this.listViewHistory(),
+      // The one read that loads every image on purpose: a backup file has to
+      // contain them. Exporting is an explicit act with a visible cost, which
+      // is where the weight of these fields belongs — rather than on the
+      // popup, which paid it on every open before they moved out of the row.
+      this.getAll<unknown>("screenshots"),
+      this.getAll<StoredEmbedding>("embeddings"),
     ]);
+
+    const images = new Map<string, StoredImage>();
+    for (const row of screenshots) {
+      const id = (row as { id?: unknown })?.id;
+      const image = asStoredImage(row);
+      if (image && typeof id === "string") images.set(id, image);
+    }
+    const vectors = new Map(embeddings.map((row) => [row.id, row.vector]));
+
     return {
       format: "recall.backup",
       version: 2,
       exportedAt: new Date().toISOString(),
-      resources,
+      // Inline, exactly as every earlier version of this file carried them.
+      resources: resources.map((resource) => {
+        const image = images.get(resource.id);
+        return {
+          ...resource,
+          screenshot: image ? imageToDataUrl(image) : undefined,
+          embedding: vectors.get(resource.id),
+        };
+      }),
       collections,
       relationships,
       viewHistory,
@@ -817,7 +1126,7 @@ export class IndexedDbRepository implements MemoryRepository {
 
     let added = 0;
     let merged = 0;
-    const toWrite: MemoryResource[] = [];
+    const toWrite: PortableResource[] = [];
 
     for (const incoming of parsed.resources) {
       const current =
@@ -848,10 +1157,27 @@ export class IndexedDbRepository implements MemoryRepository {
 
     const database = await this.database();
     const transaction = database.transaction(
-      ["resources", "collections", "relationships", "view_history"],
+      ["resources", "collections", "relationships", "view_history", "screenshots", "embeddings"],
       "readwrite",
     );
-    for (const row of toWrite) transaction.objectStore("resources").put(row);
+    for (const row of toWrite) {
+      const { screenshot, embedding, ...resource } = row;
+      transaction.objectStore("resources").put(resource);
+
+      // A merge takes the file's version of every descriptive field, and the
+      // screenshot is one of them — so a record arriving without an image
+      // clears the image that was there. That is what happened before these
+      // fields moved off the row, and a restore is not the place to change it.
+      const image = screenshot ? dataUrlToImage(screenshot) : undefined;
+      if (image) transaction.objectStore("screenshots").put({ id: resource.id, ...image });
+      else transaction.objectStore("screenshots").delete(resource.id);
+
+      if (embedding?.length) {
+        transaction
+          .objectStore("embeddings")
+          .put({ id: resource.id, vector: embedding } satisfies StoredEmbedding);
+      }
+    }
     for (const row of parsed.collections) transaction.objectStore("collections").put(row);
     for (const row of parsed.relationships) transaction.objectStore("relationships").put(row);
     for (const row of parsed.viewHistory) transaction.objectStore("view_history").put(row);
@@ -885,7 +1211,7 @@ function validateRows<T>(value: unknown, validate: (row: unknown) => T | undefin
  * that says nothing is judged by its rows.
  */
 export function parseSnapshot(value: unknown): {
-  resources: MemoryResource[];
+  resources: PortableResource[];
   collections: Collection[];
   relationships: MemoryRelationship[];
   viewHistory: ViewHistoryRecord[];
@@ -917,7 +1243,7 @@ export function parseSnapshot(value: unknown): {
     throw new Error(`This backup holds ${rawResources.length} resources, more than Recall will import.`);
   }
 
-  const resources = validateRows(rawResources, (row) => migrateResource(row));
+  const resources = validateRows(rawResources, (row) => migratePortableResource(row));
 
   if (!resources.rows.length && rawResources.length) {
     throw new Error("This backup contains no readable resources.");

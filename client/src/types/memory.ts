@@ -42,10 +42,16 @@ export interface MemoryResource {
    * someone else's page, would be the wrong trade.
    */
   reviewed?: boolean;
-  /** Base64 PNG of an optional captured screen region. */
-  screenshot?: string;
   source: CaptureContext;
-  embedding?: number[];
+  /**
+   * The embedding's metadata, but never the vector.
+   *
+   * The vector is large, derived, and read by one function; the hash is four
+   * bytes and is what `putResource` compares to decide whether the stored
+   * vector is still current. Keeping them apart is what lets that decision be
+   * made without reading a vector at all — see `lib/memory.ts` on why the
+   * large fields live in their own stores.
+   */
   embeddingKind?: "deterministic" | "litert";
   /** Hash of the text the embedding was derived from, so we only recompute on change. */
   embeddingInputHash?: string;
@@ -56,6 +62,22 @@ export interface MemoryResource {
   updatedAt: string;
   lastViewedAt?: string;
   viewCount?: number;
+}
+
+/**
+ * A resource with its large fields inline: a screenshot as a base64 data URL
+ * and an embedding as an array.
+ *
+ * This is the shape a resource takes when it has to travel as one value —
+ * inside a backup file, in the undo of a delete, or in a capture form where the
+ * record and the screenshot are a single decision by the user. Nothing *stores*
+ * it this way: a row in the `resources` store is a `MemoryResource`, and the
+ * two fields below live in stores of their own, keyed by the same id.
+ */
+export interface PortableResource extends MemoryResource {
+  /** Base64 data URL of a captured screen region. See lib/url.ts. */
+  screenshot?: string;
+  embedding?: number[];
 }
 
 export interface Collection {
@@ -88,12 +110,18 @@ export interface MemoryRelationship {
  * Backup envelope. Version 2 adds collections and view history; version 1
  * exports (which carried query/feedback/agent-state stores that no longer
  * exist) are still accepted on import.
+ *
+ * Still version 2 after screenshots and embeddings moved into stores of their
+ * own, because the file did not change: a backup has always carried those
+ * fields inline on each resource and still does. Bumping it would have cost
+ * every older copy of Recall the ability to read a current backup, in exchange
+ * for nothing a reader could act on.
  */
 export interface MemorySnapshot {
   format: "recall.backup";
   version: 2;
   exportedAt: string;
-  resources: MemoryResource[];
+  resources: PortableResource[];
   collections: Collection[];
   relationships: MemoryRelationship[];
   viewHistory: ViewHistoryRecord[];

@@ -4,12 +4,14 @@ import { Button } from "@/components/ui/button";
 import type { Collection, MemoryResource } from "@/types/memory";
 import type { RelatedResource } from "@/lib/relatedness";
 import { relativeTime } from "@/lib/capture";
-import { safeImageDataUrl } from "@/lib/url";
+import { useScreenshot } from "@/hooks/useScreenshot";
 
 interface ResourceCardProps {
   resource: MemoryResource;
   collections: Collection[];
   matchedFields?: string[];
+  /** Whether this resource has a screenshot, so one is loaded only when it does. */
+  hasScreenshot?: boolean;
   /** Other saved pages on the same subject, strongest first. */
   related?: RelatedResource[];
   onOpen: (resource: MemoryResource) => void;
@@ -23,6 +25,7 @@ export function ResourceCard({
   resource,
   collections,
   matchedFields,
+  hasScreenshot = false,
   related,
   onOpen,
   onEdit,
@@ -30,11 +33,12 @@ export function ResourceCard({
   onToggleLink,
 }: ResourceCardProps) {
   const memberships = collections.filter((collection) => resource.collectionIds.includes(collection.id));
-  // Checked here and not only on the way in. This is the sink: an <img> whose
-  // src came from a file issues the request the moment this renders, and the
-  // extension page's CSP constrains scripts, not images. Validation at import
-  // covers rows that arrive from now on; this covers the rest.
-  const screenshot = safeImageDataUrl(resource.screenshot);
+  // Read from its own store while this card is mounted, rather than carried on
+  // the row — see lib/memory.ts. The guard that used to be here has not gone
+  // away: `asStoredImage` checks the stored type against the same allow-list
+  // before anything builds a URL out of it, which is the same defence applied
+  // one layer closer to the bytes.
+  const screenshot = useScreenshot(resource.id, hasScreenshot);
 
   return (
     <article className="group relative overflow-hidden rounded-xl border border-[#c9d3c3] bg-white/50 p-6 shadow-sm">
@@ -165,7 +169,7 @@ export function ResourceCard({
             #{tag}
           </span>
         ))}
-        {resource.screenshot && <Camera size={11} className="text-[#D85A3E]" />}
+        {hasScreenshot && <Camera size={11} className="text-[#D85A3E]" />}
         {matchedFields?.length ? (
           <span className="ml-auto text-[9px] uppercase tracking-widest text-[#7a8c7b] opacity-70">
             matched {matchedFields.join(", ")}

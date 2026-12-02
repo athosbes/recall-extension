@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { IndexedDbRepository, createId, migrateResource, parseSnapshot, sortResources } from "./memory";
 import { buildCorpus } from "./relatedness";
+import { embedText, embeddingInputOf, embeddingKeyOf } from "./ai";
 import type { MemoryResource } from "@/types/memory";
+
+/** A data URL shaped exactly like the ones `cropDataUrl` produces. */
+const CROP = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==";
 
 function makeResource(overrides: Partial<MemoryResource> = {}): MemoryResource {
   const now = new Date().toISOString();
@@ -96,6 +100,39 @@ function seedVersion4Database(records: unknown[]): Promise<void> {
   });
 }
 
+/**
+ * A version-5 database: indexes and keys as they are now, but with the
+ * screenshot and the embedding still sitting on the resource row, which is
+ * where every version up to 5 kept them.
+ */
+function seedVersion5Database(records: unknown[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("recall-memory", 5);
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      const store = database.createObjectStore("resources", { keyPath: "id" });
+      store.createIndex("by_normalized_url", "normalizedUrl", { unique: false });
+      store.createIndex("by_type", "type", { unique: false });
+      store.createIndex("by_tags", "tags", { unique: false, multiEntry: true });
+      store.createIndex("by_collection", "collectionIds", { unique: false, multiEntry: true });
+      for (const name of ["collections", "relationships", "view_history"]) {
+        database.createObjectStore(name, { keyPath: "id" });
+      }
+    };
+    request.onsuccess = () => {
+      const database = request.result;
+      const transaction = database.transaction("resources", "readwrite");
+      for (const record of records) transaction.objectStore("resources").put(record);
+      transaction.oncomplete = () => {
+        database.close();
+        resolve();
+      };
+      transaction.onerror = () => reject(transaction.error);
+    };
+    request.onerror = () => reject(request.error);
+  });
+}
+
 beforeEach(() => {
   // A fresh IndexedDB per test so upgrades are exercised from a known state.
   globalThis.indexedDB = new IDBFactory();
@@ -178,6 +215,136 @@ describe("schema migration from version 4", () => {
   });
 });
 
+describe("schema migration from version 5", () => {
+  // The screenshot and the embedding moved off the row, because IndexedDB hands
+  // back whole records: a library whose images sit on its rows is read in full
+  // by every popup open, to show a form that was never going to draw one.
+  it("moves a screenshot and a vector into their own stores", async () => {
+    const vector = await embedText("anything at all");
+    await seedVersion5Database([
+      { ...makeResource({ name: "With a crop" }), id: "res_1", screenshot: CROP, embedding: vector },
+    ]);
+
+    const repository = new IndexedDbRepository();
+    const [row] = await repository.listResources();
+
+    expect(row.id).toBe("res_1");
+    expect("screenshot" in row).toBe(false);
+    expect("embedding" in row).toBe(false);
+
+    // And nothing was lost on the way: an upgrade that drops data is the one
+    // thing an upgrade must never be.
+    const image = await repository.getScreenshot("res_1");
+    expect(image?.type).toBe("image/png");
+    expect(image?.bytes.byteLength).toBeGreaterThan(0);
+    expect((await repository.getEmbeddings(["res_1"])).get("res_1")).toEqual(vector);
+  });
+
+  it("keeps the record when its screenshot will not decode", async () => {
+    // One unreadable image must not abort the upgrade: that would leave a
+    // library nobody can open, which is worse than the loss of a screenshot.
+    await seedVersion5Database([
+      {
+        ...makeResource({ name: "Bad crop" }),
+        id: "res_1",
+        screenshot: "https://evil.example/beacon.png?id=victim",
+      },
+    ]);
+
+    const repository = new IndexedDbRepository();
+    expect(await repository.listResources()).toHaveLength(1);
+    expect(await repository.getScreenshot("res_1")).toBeUndefined();
+  });
+});
+
+describe("a screenshot belongs to its record without riding on it", () => {
+  it("stays out of what the views read", async () => {
+    const repository = new IndexedDbRepository();
+    const resource = makeResource();
+    await repository.putPortableResource({ ...resource, screenshot: CROP });
+
+    const [row] = await repository.listResources();
+    expect("screenshot" in row).toBe(false);
+    // Keys alone, which is how a view knows which cards to load an image for
+    // without reading any of them.
+    expect(await repository.listScreenshotIds()).toEqual([resource.id]);
+    expect((await repository.getScreenshot(resource.id))?.type).toBe("image/png");
+  });
+
+  it("goes when the form that owned it is saved without one", async () => {
+    const repository = new IndexedDbRepository();
+    const resource = makeResource();
+    await repository.putPortableResource({ ...resource, screenshot: CROP });
+    await repository.putPortableResource({ ...resource });
+
+    expect(await repository.getScreenshot(resource.id)).toBeUndefined();
+    expect(await repository.listScreenshotIds()).toEqual([]);
+  });
+
+  it("stays when only the row is written", async () => {
+    // The other side of that decision. A view holding a row it read from
+    // `listResources` has no screenshot to write back, so saving a change of
+    // name must not be able to delete one.
+    const repository = new IndexedDbRepository();
+    const resource = makeResource();
+    await repository.putPortableResource({ ...resource, screenshot: CROP });
+    await repository.putResource({ ...resource, name: "Renamed" });
+
+    expect((await repository.getScreenshot(resource.id))?.type).toBe("image/png");
+  });
+
+  it("comes back with everything else a delete took", async () => {
+    const repository = new IndexedDbRepository();
+    const first = makeResource({ name: "One" });
+    const second = makeResource({ name: "Two" });
+    await repository.putPortableResource({ ...first, screenshot: CROP });
+    await repository.putResource(second);
+    await repository.putRelationship({
+      id: "rel_1",
+      sourceId: first.id,
+      targetId: second.id,
+      type: "related_to",
+      createdAt: new Date().toISOString(),
+    });
+
+    const deleted = await repository.deleteResource(first.id);
+    expect(deleted?.resource.screenshot).toBe(CROP);
+    expect(deleted?.relationships).toHaveLength(1);
+    expect(await repository.listRelationships()).toHaveLength(0);
+
+    await repository.restoreResource(deleted!);
+
+    expect(await repository.listResources()).toHaveLength(2);
+    expect((await repository.getScreenshot(first.id))?.type).toBe("image/png");
+    // The half of a delete that no undo ever put back.
+    expect(await repository.listRelationships()).toHaveLength(1);
+  });
+
+  it("travels in a backup file exactly as it always did", async () => {
+    const repository = new IndexedDbRepository();
+    const resource = makeResource();
+    await repository.putPortableResource({ ...resource, screenshot: CROP });
+
+    const snapshot = await repository.exportSnapshot();
+    // Byte for byte the same field in the same place: the file did not change
+    // when the storage did, which is why its version did not either.
+    expect(snapshot.version).toBe(2);
+    expect(snapshot.resources[0].screenshot).toBe(CROP);
+    expect(snapshot.resources[0].embedding?.length).toBeGreaterThan(0);
+
+    globalThis.indexedDB = new IDBFactory();
+    const restored = new IndexedDbRepository();
+    await restored.importSnapshot(snapshot);
+
+    const [row] = await restored.listResources();
+    expect("screenshot" in row).toBe(false);
+    expect((await restored.getScreenshot(resource.id))?.type).toBe("image/png");
+    expect((await restored.getEmbeddings([resource.id])).get(resource.id)).toEqual(
+      snapshot.resources[0].embedding,
+    );
+  });
+});
+
 describe("deduplication", () => {
   it("finds an existing page from any equivalent link", async () => {
     const repository = new IndexedDbRepository();
@@ -230,25 +397,50 @@ describe("deduplication", () => {
 });
 
 describe("embeddings", () => {
-  it("computes a vector once at save time", async () => {
+  const vectorOf = async (repository: IndexedDbRepository, id: string) =>
+    (await repository.getEmbeddings([id])).get(id);
+
+  it("computes a vector once at save time, and keeps it off the row", async () => {
     const repository = new IndexedDbRepository();
     const saved = await repository.putResource(makeResource());
 
-    expect(saved.embedding?.length).toBeGreaterThan(0);
+    expect("embedding" in saved).toBe(false);
     expect(saved.embeddingInputHash).toBeTruthy();
+    const first = await vectorOf(repository, saved.id);
+    expect(first?.length).toBeGreaterThan(0);
 
     // Re-saving unchanged text must not produce a new vector.
     const again = await repository.putResource(saved);
-    expect(again.embedding).toEqual(saved.embedding);
     expect(again.embeddingUpdatedAt).toBe(saved.embeddingUpdatedAt);
+    expect(await vectorOf(repository, saved.id)).toEqual(first);
   });
 
   it("recomputes when the text behind it changes", async () => {
     const repository = new IndexedDbRepository();
     const saved = await repository.putResource(makeResource());
+    const before = await vectorOf(repository, saved.id);
+
     const edited = await repository.putResource({ ...saved, notes: "Completely different note" });
     expect(edited.embeddingInputHash).not.toBe(saved.embeddingInputHash);
-    expect(edited.embedding).not.toEqual(saved.embedding);
+    expect(await vectorOf(repository, saved.id)).not.toEqual(before);
+  });
+
+  it("does not trust a hash that has no vector behind it", async () => {
+    // What the key count in `writeResource` is for. A file can claim the text
+    // has not changed since a vector was computed and carry no vector at all,
+    // and the hash alone cannot tell the difference.
+    const repository = new IndexedDbRepository();
+    const resource = makeResource();
+    await repository.importSnapshot({
+      format: "recall.backup",
+      version: 2,
+      resources: [{ ...resource, embeddingInputHash: embeddingKeyOf(embeddingInputOf(resource)) }],
+    });
+    expect((await repository.getEmbeddings([resource.id])).size).toBe(0);
+
+    const [row] = await repository.listResources();
+    const saved = await repository.putResource(row);
+    expect((await vectorOf(repository, saved.id))?.length).toBeGreaterThan(0);
   });
 });
 
@@ -411,7 +603,7 @@ describe("migrateResource", () => {
     expect(row.collectionIds).toEqual([]);
     expect(row.viewCount).toBe(0);
     expect(row.feedback).toEqual({ useful: 0, veryUseful: 0, notUseful: 0 });
-    expect(row.embedding).toBeUndefined();
+    // The vector is not the row's business any more; only its metadata is.
     expect(row.embeddingKind).toBeUndefined();
   });
 

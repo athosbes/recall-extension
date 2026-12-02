@@ -34,6 +34,8 @@ const TYPES: ResourceType[] = ["page", "documentation", "tool", "script", "docum
 interface LibraryViewProps {
   resources: MemoryResource[];
   collections: Collection[];
+  /** Resource ids with a screenshot; a card loads one only if it is in here. */
+  screenshotIds: Set<string>;
   corpus: Corpus;
   /** resource id → ids you linked it to by hand. */
   confirmedLinks: Map<string, Set<string>>;
@@ -48,6 +50,7 @@ interface LibraryViewProps {
 export function LibraryView({
   resources,
   collections,
+  screenshotIds,
   corpus,
   confirmedLinks,
   loading,
@@ -330,6 +333,7 @@ export function LibraryView({
                 key={resource.id}
                 resource={resource}
                 collections={collections}
+                hasScreenshot={screenshotIds.has(resource.id)}
                 related={relatedByResource.get(resource.id)}
                 onOpen={onOpen}
                 onEdit={onEdit}

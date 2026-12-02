@@ -35,6 +35,24 @@ any order or in parallel. **C** and **H** both wait on **A**. **G** waits on
 
 ## A. Make the read path light
 
+**Done.** Four decisions came out differently once the code was written, and C and
+H depend on them:
+
+- **Bytes and a type, not a `Blob`.** `fake-indexeddb` returns `{}` for a stored
+  Blob, and every storage test in this repository runs against it — so storing
+  Blobs would have made the whole layer untestable. `lib/image.ts` converts.
+- **The backup format stayed at version 2.** The file never changed: it has
+  always carried both fields inline on each resource. Bumping it would have cost
+  older copies of Recall the ability to read a current backup for nothing.
+- **No `hasScreenshot` flag on the row.** `getAllKeys()` on the screenshot store
+  is a few kilobytes and cannot drift from what is stored, which a denormalised
+  boolean on every row can.
+- **The retrieval threshold moved rather than the ranking.** Details in the
+  CHANGELOG; the short version is that a record with no lexical match no longer
+  reaches the results on its vector alone.
+
+What follows is the plan as it was written.
+
 **Blocks C and H. Do this first.**
 
 The cost, measured by deserializing representative records (`structuredClone`,
