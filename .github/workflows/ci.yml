@@ -64,6 +64,31 @@ jobs:
       - name: Validate manifest
         run: pnpm validate:manifest
 
+      # The end-to-end run loads the folder the Package step just produced into
+      # a real browser. It is a separate step rather than part of `pnpm test`
+      # because it costs a browser download and a minute of wall time, and the
+      # unit suite has to stay quick enough to run on every save.
+      #
+      # Only Chromium, and only the one build: an unpacked extension does not
+      # load from the command line in a stable Chrome, and it does not load at
+      # all in the old headless mode. --with-deps is what installs the shared
+      # libraries a headless browser needs on a bare runner.
+      - name: Install the test browser
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: End-to-end test
+        run: pnpm test:e2e
+
+      - name: Upload the end-to-end report
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-report-${{ github.sha }}
+          path: |
+            playwright-report
+            test-results
+          retention-days: 7
+
       - name: Upload unpacked extension
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
