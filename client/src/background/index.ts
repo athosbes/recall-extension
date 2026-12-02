@@ -6,8 +6,8 @@
 // and tears down its message port).
 
 import { clampText, createId, LIMITS, repository } from "@/lib/memory";
-import { onMemoryChanged } from "@/lib/events";
-import { domainOf, normalizeUrl } from "@/lib/url";
+import { MEMORY_CHANGED_MESSAGE, onMemoryChanged } from "@/lib/events";
+import { domainOf, normalizeUrl, safeHttpUrl } from "@/lib/url";
 import { PENDING_SCREENSHOT_KEY, type PendingScreenshot } from "@/lib/pending-screenshot";
 import type { MemoryResource } from "@/types/memory";
 
@@ -16,6 +16,7 @@ const BADGE_COLOR = "#597c62";
 
 const BACKUP_NOTIFICATION_ID = "recall-backup-reminder";
 const SCREENSHOT_NOTIFICATION_ID = "recall-screenshot-ready";
+const LINK_REFUSED_NOTIFICATION_ID = "recall-link-refused";
 
 /** Opens one of the extension's own pages in a new tab. */
 function openExtensionPage(search = "") {
@@ -34,7 +35,16 @@ chrome.runtime.onInstalled.addListener(() => {
     chrome.contextMenus.create({
       id: "recall-save-page",
       title: "Save this page to Recall",
-      contexts: ["page", "link"],
+      contexts: ["page"],
+    });
+    // Its own item, with its own id and its own wording. One entry registered
+    // for both contexts read "Save this page" over a link and then saved the
+    // page you were on — the menu and the handler agreed with each other and
+    // both ignored what the user had right-clicked.
+    chrome.contextMenus.create({
+      id: "recall-save-link",
+      title: "Save this link to Recall",
+      contexts: ["link"],
     });
     chrome.contextMenus.create({
       id: "recall-search-selection",
@@ -77,18 +87,45 @@ chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   }
 });
 
+/** Re-reads the badge for every tab the user can currently see. */
+async function refreshVisibleBadges() {
+  const tabs = await chrome.tabs.query({ active: true });
+  for (const tab of tabs) {
+    if (tab.id !== undefined) await refreshBadge(tab.id, tab.url);
+  }
+}
+
 // Saving or deleting in any context should update the badge immediately rather
 // than waiting for the next navigation.
-onMemoryChanged(() => {
-  void (async () => {
-    const tabs = await chrome.tabs.query({ active: true });
-    for (const tab of tabs) {
-      if (tab.id !== undefined) await refreshBadge(tab.id, tab.url);
-    }
-  })();
-});
+//
+// Two channels, because neither covers both cases. This one carries a change
+// made in this worker — a context-menu capture. A change made in the popup or
+// the dashboard arrives as MEMORY_CHANGED_MESSAGE below, because that one has
+// to start this worker before it can tell it anything at all.
+onMemoryChanged(() => void refreshVisibleBadges());
 
 // --- context menus ----------------------------------------------------------
+
+/**
+ * What a context-menu capture is about: the page in the tab, or a link on it.
+ *
+ * It is explicit because the two used to be conflated. The handler read
+ * `tab.url` whatever had been right-clicked, so "save this link" saved the page
+ * the link was sitting on — and the only way to notice was to go looking for
+ * the link later and find the article it was mentioned in.
+ */
+interface CaptureTarget {
+  url: string;
+  /**
+   * What the page calls itself. Empty for a link: Chrome hands an extension the
+   * href and nothing else — not the anchor text — so the URL is the only name
+   * this path has to offer.
+   */
+  title: string;
+  /** Host the link was found on, when the target is a link. */
+  foundOn?: string;
+  selection?: string;
+}
 
 /**
  * The context-menu equivalent of `buildResourceDraft`.
@@ -97,31 +134,37 @@ onMemoryChanged(() => {
  * text, and this path has no form in front of it. Which is also why the record
  * is marked unreviewed — nobody saw it before it was written.
  */
-function buildResource(
-  tab: chrome.tabs.Tab,
-  overrides: Partial<MemoryResource> & { selection?: string },
-): MemoryResource {
+function buildResource(target: CaptureTarget): MemoryResource {
   const now = new Date().toISOString();
-  const url = tab.url ?? "";
-  const domain = domainOf(url);
-  const title = clampText(overrides.name ?? tab.title ?? url, LIMITS.name);
-  const selection = overrides.selection ? clampText(overrides.selection, LIMITS.description) : undefined;
+  const domain = domainOf(target.url);
+  const title = clampText(target.title || target.url, LIMITS.name);
+  const selection = target.selection ? clampText(target.selection, LIMITS.description) : undefined;
+  // A link saved this way arrives with a bare href for a name, so where it was
+  // found is the only context there is — and it is the question the record
+  // would otherwise leave unanswered six months later.
+  const notes = [
+    selection ? `Selected text: "${selection}"` : "",
+    target.foundOn ? `Link found on ${target.foundOn}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+
   return {
     id: createId("res"),
     name: title,
     type: "page",
-    url: url || undefined,
-    normalizedUrl: normalizeUrl(url),
-    description: clampText(overrides.description ?? tab.title ?? "", LIMITS.description),
+    url: target.url || undefined,
+    normalizedUrl: normalizeUrl(target.url),
+    description: clampText(target.title, LIMITS.description),
     whenToRemember: [],
     concepts: [],
     tags: domain ? [domain.split(".")[0]] : [],
     collectionIds: [],
-    notes: selection ? `Selected text: "${selection}"` : "",
+    notes,
     reviewed: false,
     source: {
-      title: clampText(tab.title ?? "", LIMITS.name),
-      url,
+      title: clampText(target.title, LIMITS.name),
+      url: target.url,
       domain,
       selection,
       savedAt: now,
@@ -133,17 +176,19 @@ function buildResource(
   };
 }
 
-/** Saves the tab, merging into the existing record when the page is already known. */
-async function captureTab(tab: chrome.tabs.Tab, selection?: string) {
-  if (!tab.url) return;
-  const existing = await repository.findByUrl(tab.url);
+/** Saves a target, merging into the existing record when it is already known. */
+async function capture(target: CaptureTarget) {
+  if (!target.url) return;
+  const existing = await repository.findByUrl(target.url);
 
   if (existing) {
     // Appending to a record that is already there, so the cap applies to the
     // result as well as to the piece: this path can be taken repeatedly on
     // the same entry. `reviewed` is carried over untouched — a page cannot
     // promote its own record by being saved again, or demote one of yours.
-    const note = selection ? `Selected text: "${clampText(selection, LIMITS.description)}"` : "";
+    const note = target.selection
+      ? `Selected text: "${clampText(target.selection, LIMITS.description)}"`
+      : "";
     await repository.putResource({
       ...existing,
       notes: clampText(
@@ -156,21 +201,44 @@ async function captureTab(tab: chrome.tabs.Tab, selection?: string) {
     return;
   }
 
-  await repository.putResource(buildResource(tab, { selection }));
+  await repository.putResource(buildResource(target));
   await bumpCaptureCount();
 }
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
-  if (!tab) return;
-
-  if (info.menuItemId === "recall-save-selection") {
-    void captureTab(tab, info.selectionText);
-  } else if (info.menuItemId === "recall-save-page") {
-    void captureTab(tab);
-  } else if (info.menuItemId === "recall-search-selection") {
+  if (info.menuItemId === "recall-search-selection") {
     void chrome.tabs.create({
       url: chrome.runtime.getURL(`index.html?q=${encodeURIComponent(info.selectionText ?? "")}`),
     });
+    return;
+  }
+
+  // Before the tab is consulted at all: a link is saved from `info`, and this
+  // path works whether or not the browser hands us the tab it was clicked in.
+  if (info.menuItemId === "recall-save-link") {
+    // Checked here rather than at the sink. Every other field on this record is
+    // ours, but an href is written by the page: "javascript:", "mailto:" and
+    // application schemes all reach a handler if anything later opens them, and
+    // none of them is a page you could return to anyway.
+    const url = safeHttpUrl(info.linkUrl);
+    if (!url) {
+      void notify(
+        LINK_REFUSED_NOTIFICATION_ID,
+        "Recall: nothing to save",
+        "That link is not a web address, so Recall left it alone.",
+      );
+      return;
+    }
+    void capture({ url, title: "", foundOn: domainOf(info.pageUrl) || undefined });
+    return;
+  }
+
+  if (!tab?.url) return;
+
+  if (info.menuItemId === "recall-save-selection") {
+    void capture({ url: tab.url, title: tab.title ?? "", selection: info.selectionText });
+  } else if (info.menuItemId === "recall-save-page") {
+    void capture({ url: tab.url, title: tab.title ?? "" });
   }
 });
 
@@ -298,6 +366,14 @@ function fromExtensionPage(sender: chrome.runtime.MessageSender) {
 }
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request?.type === MEMORY_CHANGED_MESSAGE) {
+    // Only a badge refresh, and gated anyway: a content script carries this
+    // extension's id too, and the point of a listener that starts the worker is
+    // that it is reachable.
+    if (fromExtensionPage(sender)) void refreshVisibleBadges();
+    return false;
+  }
+
   if (request?.type === "START_AREA_CAPTURE") {
     if (!fromExtensionPage(sender)) {
       // Answered synchronously, so the channel can close straight away.

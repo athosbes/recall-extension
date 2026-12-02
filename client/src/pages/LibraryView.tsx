@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { FolderPlus, Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,17 @@ import { deriveTopics, relatedTo, type Corpus } from "@/lib/relatedness";
 import type { Collection, MemoryResource, ResourceType, SortOrder } from "@/types/memory";
 
 const PAGE_SIZE = 25;
+
+/** The five ways the list can be narrowed. Sorting is not one: it keeps the set. */
+interface Filters {
+  collection: string;
+  type: string;
+  tag: string;
+  domain: string;
+  topic: string;
+}
+
+const NO_FILTERS: Filters = { collection: "all", type: "all", tag: "all", domain: "all", topic: "all" };
 
 const SORTS: { value: SortOrder; label: string }[] = [
   { value: "recent", label: "Recently saved" },
@@ -47,13 +58,23 @@ export function LibraryView({
   onSearch,
 }: LibraryViewProps) {
   const [sort, setSort] = useState<SortOrder>("recent");
-  const [collectionId, setCollectionId] = useState("all");
-  const [type, setType] = useState("all");
-  const [tag, setTag] = useState("all");
-  const [domain, setDomain] = useState("all");
-  const [topic, setTopic] = useState("all");
+  const [filters, setFilters] = useState(NO_FILTERS);
   const [visible, setVisible] = useState(PAGE_SIZE);
   const [newCollection, setNewCollection] = useState("");
+
+  /**
+   * The one way a filter changes, so that resetting the page cannot be
+   * forgotten by the next filter somebody adds.
+   *
+   * Pressing "Show 25 more" three times and then picking a tag used to leave
+   * `visible` at 100 against a different, smaller set: the narrowed view
+   * correlated four times as many cards as the full one it replaced, and the
+   * button underneath offered to show more of a list that had already ended.
+   */
+  const setFilter = useCallback((patch: Partial<Filters>) => {
+    setFilters((current) => ({ ...current, ...patch }));
+    setVisible(PAGE_SIZE);
+  }, []);
 
   const tags = useMemo(
     () => [...new Set(resources.flatMap((resource) => resource.tags))].sort(),
@@ -68,21 +89,21 @@ export function LibraryView({
   const topics = useMemo(() => deriveTopics(resources, corpus, { limit: 10 }), [resources, corpus]);
 
   const topicMembers = useMemo(
-    () => new Set(topics.find((entry) => entry.term === topic)?.resourceIds ?? []),
-    [topics, topic],
+    () => new Set(topics.find((entry) => entry.term === filters.topic)?.resourceIds ?? []),
+    [topics, filters.topic],
   );
 
   const filtered = useMemo(() => {
     const rows = resources.filter((resource) => {
-      if (collectionId !== "all" && !resource.collectionIds.includes(collectionId)) return false;
-      if (type !== "all" && resource.type !== type) return false;
-      if (tag !== "all" && !resource.tags.includes(tag)) return false;
-      if (domain !== "all" && resource.source?.domain !== domain) return false;
-      if (topic !== "all" && !topicMembers.has(resource.id)) return false;
+      if (filters.collection !== "all" && !resource.collectionIds.includes(filters.collection)) return false;
+      if (filters.type !== "all" && resource.type !== filters.type) return false;
+      if (filters.tag !== "all" && !resource.tags.includes(filters.tag)) return false;
+      if (filters.domain !== "all" && resource.source?.domain !== filters.domain) return false;
+      if (filters.topic !== "all" && !topicMembers.has(resource.id)) return false;
       return true;
     });
     return sortResources(rows, sort);
-  }, [resources, collectionId, type, tag, domain, sort, topic, topicMembers]);
+  }, [resources, filters, sort, topicMembers]);
 
   const page = filtered.slice(0, visible);
 
@@ -118,7 +139,7 @@ export function LibraryView({
 
   const removeCollection = async (collection: Collection) => {
     await repository.deleteCollection(collection.id);
-    if (collectionId === collection.id) setCollectionId("all");
+    if (filters.collection === collection.id) setFilter({ collection: "all" });
     toast.success(`Removed “${collection.name}” — its pages were kept.`);
   };
 
@@ -203,23 +224,23 @@ export function LibraryView({
               <button
                 key={entry.term}
                 type="button"
-                onClick={() => setTopic(topic === entry.term ? "all" : entry.term)}
+                onClick={() => setFilter({ topic: filters.topic === entry.term ? "all" : entry.term })}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors ${
-                  topic === entry.term
+                  filters.topic === entry.term
                     ? "border-[#D85A3E] bg-[#D85A3E] text-white"
                     : "border-[#c9d3c3] bg-white text-[#597c62] hover:border-[#597c62]"
                 }`}
               >
                 {entry.term}
-                <span className={topic === entry.term ? "text-white/70" : "text-[#7a8c7b]"}>
+                <span className={filters.topic === entry.term ? "text-white/70" : "text-[#7a8c7b]"}>
                   {entry.size}
                 </span>
               </button>
             ))}
-            {topic !== "all" && (
+            {filters.topic !== "all" && (
               <button
                 type="button"
-                onClick={() => setTopic("all")}
+                onClick={() => setFilter({ topic: "all" })}
                 className="text-xs text-[#7a8c7b] underline hover:text-[#D85A3E]"
               >
                 clear
@@ -239,7 +260,11 @@ export function LibraryView({
         </FilterSelect>
 
         {collections.length > 0 && (
-          <FilterSelect value={collectionId} onChange={setCollectionId} label="Collection">
+          <FilterSelect
+            value={filters.collection}
+            onChange={(value) => setFilter({ collection: value })}
+            label="Collection"
+          >
             <SelectItem value="all">All collections</SelectItem>
             {collections.map((collection) => (
               <SelectItem key={collection.id} value={collection.id}>
@@ -249,7 +274,7 @@ export function LibraryView({
           </FilterSelect>
         )}
 
-        <FilterSelect value={type} onChange={setType} label="Type">
+        <FilterSelect value={filters.type} onChange={(value) => setFilter({ type: value })} label="Type">
           <SelectItem value="all">All types</SelectItem>
           {TYPES.map((option) => (
             <SelectItem key={option} value={option}>
@@ -259,7 +284,7 @@ export function LibraryView({
         </FilterSelect>
 
         {tags.length > 0 && (
-          <FilterSelect value={tag} onChange={setTag} label="Tag">
+          <FilterSelect value={filters.tag} onChange={(value) => setFilter({ tag: value })} label="Tag">
             <SelectItem value="all">All tags</SelectItem>
             {tags.map((option) => (
               <SelectItem key={option} value={option}>
@@ -270,7 +295,11 @@ export function LibraryView({
         )}
 
         {domains.length > 0 && (
-          <FilterSelect value={domain} onChange={setDomain} label="Site">
+          <FilterSelect
+            value={filters.domain}
+            onChange={(value) => setFilter({ domain: value })}
+            label="Site"
+          >
             <SelectItem value="all">All sites</SelectItem>
             {domains.map((option) => (
               <SelectItem key={option} value={option}>

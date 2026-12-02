@@ -79,6 +79,7 @@ Then load `dist/recall-chromium-extension` as an unpacked extension.
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Capture the current page         | Click the toolbar icon, or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> (<kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> on macOS) |
 | Save selected text with the page | Select text, right-click → **Save selection to Recall**                                                                              |
+| Save a link without opening it   | Right-click the link → **Save this link to Recall**                                                                                  |
 | Search from a page               | Select text, right-click → **Search Recall for …**                                                                                   |
 | Open the library                 | The **Library & settings** link at the bottom of the popup                                                                           |
 | Check if a page is saved         | The ✓ badge on the toolbar icon                                                                                                      |

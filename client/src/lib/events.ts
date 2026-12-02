@@ -7,6 +7,11 @@
 
 const CHANNEL_NAME = "recall-memory";
 
+/**
+ * The runtime message that starts the service worker. See `wakeServiceWorker`.
+ */
+export const MEMORY_CHANGED_MESSAGE = "recall-memory-changed";
+
 const listeners = new Set<() => void>();
 
 let channel: BroadcastChannel | undefined;
@@ -29,11 +34,35 @@ function emit() {
   }
 }
 
+/**
+ * Starts the service worker, which a channel message cannot do.
+ *
+ * A BroadcastChannel only reaches contexts that are already running, and under
+ * MV3 the worker usually is not: it is unloaded after about thirty seconds
+ * idle. So a save from the popup reached every open dashboard and nothing else,
+ * and the toolbar badge went on claiming the page was not in the library until
+ * the next navigation — which is precisely the moment the badge is read.
+ *
+ * A runtime message does start it. Nothing waits for a reply, and no receiver
+ * is the ordinary outcome rather than a fault: `sendMessage` rejects when
+ * nothing is listening, which is the case in the worker itself and on any
+ * extension page that registers no listener.
+ */
+function wakeServiceWorker() {
+  if (typeof chrome === "undefined" || !chrome.runtime?.id) return;
+  try {
+    void chrome.runtime.sendMessage({ type: MEMORY_CHANGED_MESSAGE })?.catch(() => {});
+  } catch {
+    // Thrown synchronously once the extension context is gone.
+  }
+}
+
 export function notifyMemoryChanged() {
   // A BroadcastChannel deliberately does not deliver a message back to the
   // object that posted it, so the context that made the change has to be told
   // separately — otherwise the view you are looking at never updates.
   getChannel()?.postMessage({ type: "memory-changed", at: Date.now() });
+  wakeServiceWorker();
   emit();
 }
 

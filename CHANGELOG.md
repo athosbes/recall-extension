@@ -6,6 +6,34 @@ All notable changes to Recall are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Saving a link without opening it.** Right-click any link → **Save this link to
+  Recall**. The record notes which site the link was found on, since a bare address is
+  not much to recognise six months later.
+
+### Fixed
+
+- **The link entry in the context menu saved the wrong page.** One menu item was
+  registered for both the page and the link contexts, and the handler read the tab's own
+  URL either way — so "Save this page to Recall" over a link read the wrong thing and
+  then did the wrong thing, and the only way to find out was to go looking for the link
+  later and get the article it was mentioned in. The two are separate items now, each
+  acting on what was actually clicked. A link that is not an http(s) address is refused
+  out loud rather than stored.
+- **The toolbar badge kept a stale answer after a capture.** Changes travel between the
+  popup, the dashboard and the service worker over a BroadcastChannel, which only
+  reaches contexts that are already running — and MV3 unloads the worker after about
+  thirty seconds idle. So saving from the popup left the ✓ missing until the next
+  navigation, at the one moment the badge is worth reading. A runtime message now starts
+  the worker so it can re-read the badge.
+- **The library's paging survived a change of filter.** Pressing "Show 25 more" a few
+  times and then picking a tag kept the longer page against a different, smaller set:
+  the narrowed view correlated several times as many cards as the full one it replaced,
+  and the button underneath offered to show more of a list that had already ended. Every
+  filter now goes through one setter that resets the page, so the next filter added
+  cannot forget to.
+
 ## [1.0.0]
 
 First open-source release.
