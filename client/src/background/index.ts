@@ -7,6 +7,8 @@
 
 import { clampText, createId, LIMITS, repository } from "@/lib/memory";
 import { MEMORY_CHANGED_MESSAGE, onMemoryChanged } from "@/lib/events";
+import { defaultSuggestion, omniboxSuggestions } from "@/lib/omnibox";
+import { searchMemory } from "@/lib/retrieval";
 import { domainOf, normalizeUrl, safeHttpUrl } from "@/lib/url";
 import { PENDING_SCREENSHOT_KEY, type PendingScreenshot } from "@/lib/pending-screenshot";
 import type { MemoryResource } from "@/types/memory";
@@ -95,14 +97,24 @@ async function refreshVisibleBadges() {
   }
 }
 
-// Saving or deleting in any context should update the badge immediately rather
-// than waiting for the next navigation.
-//
-// Two channels, because neither covers both cases. This one carries a change
-// made in this worker — a context-menu capture. A change made in the popup or
-// the dashboard arrives as MEMORY_CHANGED_MESSAGE below, because that one has
-// to start this worker before it can tell it anything at all.
-onMemoryChanged(() => void refreshVisibleBadges());
+/**
+ * Everything in this worker that is now out of date.
+ *
+ * Saving or deleting in any context should update the badge immediately rather
+ * than waiting for the next navigation, and must not leave the address bar
+ * searching a library that no longer exists.
+ *
+ * Two channels reach it, because neither covers both cases. `onMemoryChanged`
+ * carries a change made in this worker — a context-menu capture. A change made
+ * in the popup or the dashboard arrives as MEMORY_CHANGED_MESSAGE below, because
+ * that one has to start this worker before it can tell it anything at all.
+ */
+async function memoryChanged() {
+  libraryCache = undefined;
+  await refreshVisibleBadges();
+}
+
+onMemoryChanged(() => void memoryChanged());
 
 // --- context menus ----------------------------------------------------------
 
@@ -242,6 +254,90 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
 });
 
+// --- address bar ------------------------------------------------------------
+
+/**
+ * The library, held between keystrokes.
+ *
+ * The address bar fires on every character typed, and every firing ranks the
+ * whole library. Reading it once per keystroke only became affordable when the
+ * screenshots and the vectors moved out of the row, and it is still worth not
+ * doing six times for one word. Dropped by `memoryChanged` above, so a page
+ * saved while the bar is open is in the next result.
+ */
+let libraryCache: Promise<MemoryResource[]> | undefined;
+
+function library() {
+  if (!libraryCache) libraryCache = repository.listResources();
+  return libraryCache;
+}
+
+/**
+ * The last thing typed into the address bar after the keyword.
+ *
+ * Enter hands back the suggestion's `content` — the page's address — and not
+ * what was typed to find it, so the words have to be kept here or the visit
+ * goes into the history with no query against it. Which is the one fact that
+ * history is for: what you were looking for when this page answered it.
+ */
+let lastQuery = "";
+
+chrome.omnibox.onInputChanged.addListener((text, suggest) => {
+  void (async () => {
+    // Set rather than left to the manifest's `%s`: the default line quotes the
+    // query back, and the query is text somebody typed into a markup sink.
+    chrome.omnibox.setDefaultSuggestion({ description: defaultSuggestion(text) });
+
+    const query = text.trim();
+    lastQuery = query;
+    if (!query) {
+      suggest([]);
+      return;
+    }
+
+    try {
+      const results = await searchMemory(await library(), query, (ids) => repository.getEmbeddings(ids));
+      suggest(omniboxSuggestions(results));
+    } catch (error) {
+      // The address bar is mid-keystroke; there is nowhere to show an error.
+      console.error("[Recall] Could not search from the address bar:", error);
+      suggest([]);
+    }
+  })();
+});
+
+/**
+ * What enter does: open the page a suggestion stands for, or search for the
+ * words that were typed.
+ *
+ * `text` is whichever of the two happened — the `content` of the suggestion the
+ * user picked, which is a page address, or the raw query if they pressed enter
+ * on the default line. The address is checked before anything opens it, like
+ * every other address in Recall: this one comes from a record, and a record can
+ * have come from an imported file.
+ */
+async function openFromAddressBar(text: string, disposition: `${chrome.omnibox.OnInputEnteredDisposition}`) {
+  const url = safeHttpUrl(text);
+
+  if (!url) {
+    await openExtensionPage(`?q=${encodeURIComponent(text.trim())}`);
+    return;
+  }
+
+  // Opening a saved page from the address bar is opening it from the library,
+  // so it counts the same way: the ranking is built on what gets used.
+  const saved = await repository.findByUrl(url);
+  if (saved) await repository.recordResourceView(saved.id, lastQuery);
+
+  // The disposition is the user's: ctrl-enter and alt-enter mean something.
+  if (disposition === "currentTab") await chrome.tabs.update({ url });
+  else await chrome.tabs.create({ url, active: disposition === "newForegroundTab" });
+}
+
+chrome.omnibox.onInputEntered.addListener((text, disposition) => {
+  void openFromAddressBar(text, disposition);
+});
+
 // --- area screenshot --------------------------------------------------------
 
 interface SelectedArea {
@@ -370,7 +466,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     // Only a badge refresh, and gated anyway: a content script carries this
     // extension's id too, and the point of a listener that starts the worker is
     // that it is reachable.
-    if (fromExtensionPage(sender)) void refreshVisibleBadges();
+    if (fromExtensionPage(sender)) void memoryChanged();
     return false;
   }
 

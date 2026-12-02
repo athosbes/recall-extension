@@ -128,7 +128,26 @@ suite fails if the link item saves the tab's URL again.
 
 ## C. Find it from where you are
 
-**Needs A.**
+**Needs A. Done** — `lib/omnibox.ts` with the suggestion layer, the
+`chrome.omnibox` wiring in the service worker, `components/LibrarySearch.tsx`
+in the popup, and `"omnibox": {"keyword": "rc"}` in the manifest.
+
+Three things the plan did not say:
+
+- The address bar is a markup sink. Chrome parses a suggestion's `description`
+  as XML, and a saved page's name is written by the page it came from — so the
+  escaping, and its tests, are the substance of `lib/omnibox.ts`.
+- A suggestion's `content` had to be the page's address rather than a record id,
+  because `content` is what the bar displays while a suggestion is highlighted
+  _and_ what comes back on enter. The query typed to find it is kept in the
+  worker, or the visit would be recorded against no search at all.
+- The worker holds the library between keystrokes and drops it in
+  `memoryChanged()`, next to the badge refresh. Both now hang off one function
+  instead of two call sites that each knew half of what goes stale.
+
+Not reachable with "Review before saving" turned off: that popup saves and
+closes itself. The keyword is the path for those users, which is an argument for
+the keyword rather than a defect in the popup.
 
 The product's claim is "name the problem, recall the path", and searching is
 currently four clicks and a page load away: popup → Library & settings → the

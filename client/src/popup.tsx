@@ -4,7 +4,7 @@ import { repository } from "@/lib/memory";
 import { buildResourceDraft, downloadJson, readPageMetadata, relativeTime } from "@/lib/capture";
 import { matchPendingScreenshot, PENDING_SCREENSHOT_KEY } from "@/lib/pending-screenshot";
 import { readConfirmBeforeSave } from "@/lib/settings";
-import { normalizeUrl, safeImageDataUrl } from "@/lib/url";
+import { normalizeUrl, safeHttpUrl, safeImageDataUrl } from "@/lib/url";
 import type { Collection, MemoryResource, PortableResource, ResourceType } from "@/types/memory";
 import { imageToDataUrl } from "@/lib/image";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TagInput } from "@/components/TagInput";
+import { LibrarySearch } from "@/components/LibrarySearch";
 import { buildCorpus, suggestCollection, suggestTags } from "@/lib/relatedness";
 import {
   AlertCircle,
@@ -96,11 +97,47 @@ function Popup() {
   const [screenshotFrom, setScreenshotFrom] = useState<string | undefined>();
   /** Set when the one-click path saved without ever showing the form. */
   const [savedWithoutReview, setSavedWithoutReview] = useState<string | undefined>();
+  /**
+   * What is typed into the search row.
+   *
+   * It lives here rather than inside the search component because it decides
+   * what the rest of the popup is for: with something typed, this window is a
+   * way back to a page you saved, and the capture form for the page in front of
+   * you is not what you are looking at it for.
+   */
+  const [query, setQuery] = useState("");
+  const searching = query.trim().length > 0;
 
   const update = useCallback(
     (patch: Partial<PortableResource>) =>
       setDraft((current) => (current ? { ...current, ...patch } : current)),
     [],
+  );
+
+  /**
+   * Opens a search result, counting the visit the way the library does.
+   *
+   * The address is checked before it is opened even though it came out of the
+   * user's own library: a record can have arrived in a backup file, and an
+   * imported "javascript:" URL opened from here would run in the tab.
+   */
+  const openResult = useCallback(
+    async (resource: MemoryResource) => {
+      const target = safeHttpUrl(resource.url);
+      if (!target) {
+        toast.error("That entry does not point at a web address.");
+        return;
+      }
+      try {
+        await repository.recordResourceView(resource.id, query.trim());
+      } catch (error) {
+        // The page is still worth opening; only the ranking data is lost.
+        console.error("[Recall] Could not record the view:", error);
+      }
+      window.open(target, "_blank", "noopener,noreferrer");
+      window.close();
+    },
+    [query],
   );
 
   useEffect(() => {
@@ -304,241 +341,256 @@ function Popup() {
         </Button>
       </header>
 
-      {existing ? (
-        <div className="mb-5 flex items-start gap-2 rounded-lg border border-[#597c62]/30 bg-[#ecf3e9] p-3 text-xs text-[#597c62]">
-          <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
-          <div>
-            <p className="font-bold">You saved this page {relativeTime(existing.createdAt)}.</p>
-            <p className="opacity-80">
-              {existing.viewCount
-                ? `Opened ${existing.viewCount} time${existing.viewCount === 1 ? "" : "s"} since. `
-                : ""}
-              Edits below update that entry instead of adding a duplicate.
-            </p>
-          </div>
-        </div>
-      ) : (
-        <div className="mb-4 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-[#7a8c7b]">
-          <Sparkles size={12} /> This page filled these in — worth a look
-        </div>
-      )}
+      <LibrarySearch
+        library={library}
+        query={query}
+        onQueryChange={setQuery}
+        onOpen={(resource) => void openResult(resource)}
+        onOpenAll={(text) => openDashboard(`?q=${encodeURIComponent(text)}`)}
+      />
 
-      <div className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="name">Name</Label>
-          <Input
-            id="name"
-            value={draft.name}
-            onChange={(event) => update({ name: event.target.value })}
-            className="border-[#c9d3c3] bg-white/50"
-          />
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="type">Type</Label>
-          <Select value={draft.type} onValueChange={(value) => update({ type: value as ResourceType })}>
-            <SelectTrigger id="type" className="border-[#c9d3c3] bg-white/50">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {RESOURCE_TYPES.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="description">Description</Label>
-          <Textarea
-            id="description"
-            value={draft.description}
-            onChange={(event) => update({ description: event.target.value })}
-            className="h-20 border-[#c9d3c3] bg-white/50"
-          />
-        </div>
-
-        <div className="space-y-2">
-          <Label>Tags</Label>
-          <TagInput value={draft.tags} onChange={(tags) => update({ tags })} />
-          {suggestedTags.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <span className="text-[10px] uppercase tracking-widest text-[#7a8c7b]">From similar saves</span>
-              {suggestedTags.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => update({ tags: [...draft.tags, tag] })}
-                  className="rounded-full border border-dashed border-[#c9d3c3] px-2 py-0.5 text-xs text-[#597c62] transition-colors hover:border-[#597c62] hover:bg-[#ecf3e9]"
-                >
-                  + {tag}
-                </button>
-              ))}
+      {!searching &&
+        (existing ? (
+          <div className="mb-5 flex items-start gap-2 rounded-lg border border-[#597c62]/30 bg-[#ecf3e9] p-3 text-xs text-[#597c62]">
+            <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
+            <div>
+              <p className="font-bold">You saved this page {relativeTime(existing.createdAt)}.</p>
+              <p className="opacity-80">
+                {existing.viewCount
+                  ? `Opened ${existing.viewCount} time${existing.viewCount === 1 ? "" : "s"} since. `
+                  : ""}
+                Edits below update that entry instead of adding a duplicate.
+              </p>
             </div>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className="mb-4 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-[#7a8c7b]">
+            <Sparkles size={12} /> This page filled these in — worth a look
+          </div>
+        ))}
 
-        {collections.length > 0 && (
+      {!searching && (
+        <div className="space-y-4">
           <div className="space-y-2">
-            <Label>Collection</Label>
-            <Select
-              value={draft.collectionIds[0] ?? "none"}
-              onValueChange={(value) => update({ collectionIds: value === "none" ? [] : [value] })}
-            >
-              <SelectTrigger className="border-[#c9d3c3] bg-white/50">
+            <Label htmlFor="name">Name</Label>
+            <Input
+              id="name"
+              value={draft.name}
+              onChange={(event) => update({ name: event.target.value })}
+              className="border-[#c9d3c3] bg-white/50"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="type">Type</Label>
+            <Select value={draft.type} onValueChange={(value) => update({ type: value as ResourceType })}>
+              <SelectTrigger id="type" className="border-[#c9d3c3] bg-white/50">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="none">No collection</SelectItem>
-                {collections.map((collection) => (
-                  <SelectItem key={collection.id} value={collection.id}>
-                    {collection.name}
+                {RESOURCE_TYPES.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            {suggestedCollection && (
-              <button
-                type="button"
-                onClick={() => update({ collectionIds: [suggestedCollection.collection.id] })}
-                className="text-[11px] text-[#597c62] underline decoration-dotted hover:text-[#D85A3E]"
-              >
-                Looks like “{suggestedCollection.collection.name}” — add it?
-              </button>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="description">Description</Label>
+            <Textarea
+              id="description"
+              value={draft.description}
+              onChange={(event) => update({ description: event.target.value })}
+              className="h-20 border-[#c9d3c3] bg-white/50"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label>Tags</Label>
+            <TagInput value={draft.tags} onChange={(tags) => update({ tags })} />
+            {suggestedTags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <span className="text-[10px] uppercase tracking-widest text-[#7a8c7b]">
+                  From similar saves
+                </span>
+                {suggestedTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => update({ tags: [...draft.tags, tag] })}
+                    className="rounded-full border border-dashed border-[#c9d3c3] px-2 py-0.5 text-xs text-[#597c62] transition-colors hover:border-[#597c62] hover:bg-[#ecf3e9]"
+                  >
+                    + {tag}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
-        )}
 
-        <div className="space-y-2">
-          <Label htmlFor="notes">Notes</Label>
-          <Textarea
-            id="notes"
-            value={draft.notes}
-            onChange={(event) => update({ notes: event.target.value })}
-            className="h-24 border-[#c9d3c3] bg-white/50 placeholder:text-[#7a8c7b]"
-            placeholder="Why is this worth keeping?"
-          />
-        </div>
-
-        <div className="space-y-2">
-          <Label className="flex items-center justify-between">
-            Visual context
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-6 gap-1 text-[10px] text-[#D85A3E] hover:bg-[#D85A3E]/10 hover:text-[#D85A3E]"
-              onClick={handleCaptureArea}
-              disabled={capturing || tab?.id === undefined}
-            >
-              {capturing ? <Loader2 size={10} className="animate-spin" /> : <Camera size={10} />}
-              {screenshot ? "Recapture" : "Capture area"}
-            </Button>
-          </Label>
-          {screenshot ? (
-            <>
-              <div className="group relative overflow-hidden rounded-md border border-[#c9d3c3] bg-white">
-                <img src={screenshot} className="h-auto max-h-32 w-full object-cover" alt="Captured area" />
-                <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-white"
-                    onClick={() => {
-                      update({ screenshot: undefined });
-                      setScreenshotFrom(undefined);
-                    }}
-                  >
-                    <X size={14} className="mr-1" /> Remove
-                  </Button>
-                </div>
-              </div>
-              {/* An image attached from the queue is the one case where what you
-                  see was not taken just now, so it says where it came from. */}
-              {screenshotFrom && <p className="text-[10px] text-[#7a8c7b]">Captured from {screenshotFrom}</p>}
-            </>
-          ) : (
-            <div className="flex h-20 flex-col items-center justify-center rounded-md border-2 border-dashed border-[#c9d3c3] bg-white/30 text-[#7a8c7b]">
-              <ImageIcon size={20} className="mb-1 opacity-50" />
-              <span className="text-[10px]">No screenshot attached</span>
+          {collections.length > 0 && (
+            <div className="space-y-2">
+              <Label>Collection</Label>
+              <Select
+                value={draft.collectionIds[0] ?? "none"}
+                onValueChange={(value) => update({ collectionIds: value === "none" ? [] : [value] })}
+              >
+                <SelectTrigger className="border-[#c9d3c3] bg-white/50">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No collection</SelectItem>
+                  {collections.map((collection) => (
+                    <SelectItem key={collection.id} value={collection.id}>
+                      {collection.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {suggestedCollection && (
+                <button
+                  type="button"
+                  onClick={() => update({ collectionIds: [suggestedCollection.collection.id] })}
+                  className="text-[11px] text-[#597c62] underline decoration-dotted hover:text-[#D85A3E]"
+                >
+                  Looks like “{suggestedCollection.collection.name}” — add it?
+                </button>
+              )}
             </div>
           )}
-        </div>
 
-        <div className="flex flex-col gap-3 pt-2">
-          <div className="flex gap-3">
-            <Button
-              className="flex-1 bg-[#D85A3E] text-white hover:bg-[#c44d32]"
-              onClick={handleSave}
-              disabled={saving}
-            >
-              {saving ? (
-                <Loader2 className="mr-2 animate-spin" size={18} />
-              ) : (
-                <Save className="mr-2" size={18} />
-              )}
-              {existing ? "Update" : "Save to Recall"}
-            </Button>
-            {existing ? (
+          <div className="space-y-2">
+            <Label htmlFor="notes">Notes</Label>
+            <Textarea
+              id="notes"
+              value={draft.notes}
+              onChange={(event) => update({ notes: event.target.value })}
+              className="h-24 border-[#c9d3c3] bg-white/50 placeholder:text-[#7a8c7b]"
+              placeholder="Why is this worth keeping?"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label className="flex items-center justify-between">
+              Visual context
               <Button
-                variant="outline"
-                className="border-[#c9d3c3] text-[#7a8c7b]"
-                onClick={() => openDashboard(`?resource=${encodeURIComponent(existing.id)}`)}
+                variant="ghost"
+                size="sm"
+                className="h-6 gap-1 text-[10px] text-[#D85A3E] hover:bg-[#D85A3E]/10 hover:text-[#D85A3E]"
+                onClick={handleCaptureArea}
+                disabled={capturing || tab?.id === undefined}
               >
-                <Library size={16} className="mr-1" /> Open
+                {capturing ? <Loader2 size={10} className="animate-spin" /> : <Camera size={10} />}
+                {screenshot ? "Recapture" : "Capture area"}
               </Button>
+            </Label>
+            {screenshot ? (
+              <>
+                <div className="group relative overflow-hidden rounded-md border border-[#c9d3c3] bg-white">
+                  <img src={screenshot} className="h-auto max-h-32 w-full object-cover" alt="Captured area" />
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-white"
+                      onClick={() => {
+                        update({ screenshot: undefined });
+                        setScreenshotFrom(undefined);
+                      }}
+                    >
+                      <X size={14} className="mr-1" /> Remove
+                    </Button>
+                  </div>
+                </div>
+                {/* An image attached from the queue is the one case where what you
+                  see was not taken just now, so it says where it came from. */}
+                {screenshotFrom && (
+                  <p className="text-[10px] text-[#7a8c7b]">Captured from {screenshotFrom}</p>
+                )}
+              </>
             ) : (
-              <Button
-                variant="outline"
-                className="flex-1 border-[#c9d3c3] text-[#7a8c7b]"
-                onClick={() => window.close()}
-              >
-                Cancel
-              </Button>
+              <div className="flex h-20 flex-col items-center justify-center rounded-md border-2 border-dashed border-[#c9d3c3] bg-white/30 text-[#7a8c7b]">
+                <ImageIcon size={20} className="mb-1 opacity-50" />
+                <span className="text-[10px]">No screenshot attached</span>
+              </div>
             )}
           </div>
 
-          {existing && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 text-[11px] text-[#7a8c7b] hover:text-[#597c62]"
-              onClick={handleSaveAsNew}
-              disabled={saving}
-            >
-              Save as a separate entry instead
-            </Button>
-          )}
+          <div className="flex flex-col gap-3 pt-2">
+            <div className="flex gap-3">
+              <Button
+                className="flex-1 bg-[#D85A3E] text-white hover:bg-[#c44d32]"
+                onClick={handleSave}
+                disabled={saving}
+              >
+                {saving ? (
+                  <Loader2 className="mr-2 animate-spin" size={18} />
+                ) : (
+                  <Save className="mr-2" size={18} />
+                )}
+                {existing ? "Update" : "Save to Recall"}
+              </Button>
+              {existing ? (
+                <Button
+                  variant="outline"
+                  className="border-[#c9d3c3] text-[#7a8c7b]"
+                  onClick={() => openDashboard(`?resource=${encodeURIComponent(existing.id)}`)}
+                >
+                  <Library size={16} className="mr-1" /> Open
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  className="flex-1 border-[#c9d3c3] text-[#7a8c7b]"
+                  onClick={() => window.close()}
+                >
+                  Cancel
+                </Button>
+              )}
+            </div>
 
-          <div className="flex items-center justify-between border-t border-[#c9d3c3]/50 pt-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8 gap-1 text-[10px] text-[#7a8c7b] hover:text-[#597c62]"
-              onClick={() => openDashboard()}
-            >
-              <SettingsIcon size={12} /> Library &amp; settings
-            </Button>
+            {existing && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-7 text-[11px] text-[#7a8c7b] hover:text-[#597c62]"
+                onClick={handleSaveAsNew}
+                disabled={saving}
+              >
+                Save as a separate entry instead
+              </Button>
+            )}
 
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-8 gap-1 text-[10px] text-amber-600 hover:bg-amber-50 hover:text-amber-700"
-              onClick={async () => {
-                try {
-                  downloadJson("recall-emergency-export.json", await repository.listResources());
-                  toast.success("Exported");
-                } catch {
-                  toast.error("Export failed");
-                }
-              }}
-            >
-              <AlertCircle size={12} /> Emergency export
-            </Button>
+            <div className="flex items-center justify-between border-t border-[#c9d3c3]/50 pt-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 gap-1 text-[10px] text-[#7a8c7b] hover:text-[#597c62]"
+                onClick={() => openDashboard()}
+              >
+                <SettingsIcon size={12} /> Library &amp; settings
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 gap-1 text-[10px] text-amber-600 hover:bg-amber-50 hover:text-amber-700"
+                onClick={async () => {
+                  try {
+                    downloadJson("recall-emergency-export.json", await repository.listResources());
+                    toast.success("Exported");
+                  } catch {
+                    toast.error("Export failed");
+                  }
+                }}
+              >
+                <AlertCircle size={12} /> Emergency export
+              </Button>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       <footer className="mt-6 border-t border-[#c9d3c3] pt-4 text-center text-[10px] text-[#7a8c7b]">
         Everything stays on this device.

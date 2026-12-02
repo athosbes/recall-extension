@@ -29,6 +29,9 @@ Everything lives in your browser's IndexedDB. No account, no server, no network 
   notes, URL, collection. Deleting offers an undo.
 - **Search that reads more than the title.** Matches names, tags, notes, concepts,
   descriptions and addresses, and tells you which field matched.
+- **Findable from where you already are.** Search from the popup, or type `rc` in the
+  address bar and keep typing — the top matches appear under the bar and Enter opens
+  one. Neither opens the library first, and neither needs any new permission.
 - **Correlation, with the reason shown.** Every saved page lists the others on the same
   subject and says why — "both: indexeddb, migration", not "similarity 0.71". Keep a
   suggestion and it becomes a stored link that ranks above every guess. At capture time
@@ -81,6 +84,8 @@ Then load `dist/recall-chromium-extension` as an unpacked extension.
 | Save selected text with the page | Select text, right-click → **Save selection to Recall**                                                                              |
 | Save a link without opening it   | Right-click the link → **Save this link to Recall**                                                                                  |
 | Search from a page               | Select text, right-click → **Search Recall for …**                                                                                   |
+| Search your library              | Type in the box at the top of the popup — <kbd>Enter</kbd> opens the best match                                                      |
+| Search from the address bar      | Type `rc`, then <kbd>Tab</kbd> or <kbd>Space</kbd>, then what you remember about the page                                            |
 | Open the library                 | The **Library & settings** link at the bottom of the popup                                                                           |
 | Check if a page is saved         | The ✓ badge on the toolbar icon                                                                                                      |
 
@@ -100,6 +105,9 @@ reader is injected only into the tab you are capturing, only when you capture it
 | `contextMenus`  | The right-click save and search entries                                                        |
 | `alarms`        | The periodic "you have not backed up in a while" check                                         |
 | `notifications` | Show that reminder                                                                             |
+
+The `rc` address-bar keyword is not a permission: Chrome only hands an extension what
+is typed after its own keyword, and only while that keyword is active.
 
 ---
 

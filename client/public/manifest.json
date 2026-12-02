@@ -16,6 +16,9 @@
       "description": "Capture the current page to Recall"
     }
   },
+  "omnibox": {
+    "keyword": "rc"
+  },
   "action": {
     "default_popup": "popup.html",
     "default_title": "Capture to Recall",
