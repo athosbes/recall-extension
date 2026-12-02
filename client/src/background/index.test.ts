@@ -7,7 +7,7 @@ import { repository } from "@/lib/memory";
 import { installChrome, sendRuntimeMessage, uninstallChrome, type FakeChrome } from "@/test/chrome";
 import { PENDING_SCREENSHOT_KEY, type PendingScreenshot } from "@/lib/pending-screenshot";
 import { MEMORY_CHANGED_MESSAGE } from "@/lib/events";
-import type { MemoryResource } from "@/types/memory";
+import { makeResource } from "@/test/resources";
 
 let chrome: FakeChrome;
 let detach: () => void;
@@ -260,26 +260,7 @@ describe("the already-saved badge", () => {
   const SAVED = "https://playwright.dev/docs/intro";
 
   async function seed(url: string, name: string) {
-    const now = new Date().toISOString();
-    const resource: MemoryResource = {
-      id: `res_${name}`,
-      name,
-      type: "page",
-      url,
-      normalizedUrl: url,
-      description: name,
-      whenToRemember: [],
-      concepts: [],
-      tags: [],
-      collectionIds: [],
-      notes: "",
-      reviewed: true,
-      feedback: { useful: 0, veryUseful: 0, notUseful: 0 },
-      createdAt: now,
-      updatedAt: now,
-      viewCount: 0,
-    };
-    await repository.putResource(resource);
+    await repository.putResource(makeResource({ id: `res_${name}`, name, url }));
     // Seeding is itself a write, and a write in this context refreshes the
     // badge through `onMemoryChanged` — which is correct, and would make every
     // assertion below pass without the event it means to test. So the badge

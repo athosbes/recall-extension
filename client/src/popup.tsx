@@ -77,7 +77,11 @@ function openDashboard(search = "") {
   window.open(chrome.runtime.getURL(`index.html${search}`), "_blank");
 }
 
-function Popup() {
+// Exported for the capture-flow tests. The branches worth covering — a page
+// that is already saved, and the one-click path that writes and closes before
+// the form is ever drawn — are all decided inside this component, and the mount
+// below is the only thing in the file that needs a document to exist.
+export function Popup() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [capturing, setCapturing] = useState(false);
