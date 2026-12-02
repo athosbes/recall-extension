@@ -1,0 +1,263 @@
+# Implementation plan
+
+This is the engineering plan for the findings of a full read of the codebase in
+December 2026. Four defects from that review are already fixed; what follows is
+everything else, in the order it should be built and with the reason for that
+order, so the sequence survives being picked up weeks later.
+
+It is not the product roadmap. The README's roadmap says where Recall is going;
+this says what has to happen to the code on the way, and the two overlap only
+where noted.
+
+## What decides the order
+
+Three constraints, and they settle almost everything:
+
+1. **Nothing new goes on top of the read path until the read path is light.**
+   Every context loads the whole library through `listResources()`, screenshots
+   and embeddings included. Features that read more (search in the popup, page
+   text) make that worse in proportion, so **A** comes first.
+2. **The two sweeps that rewrite every component must happen once, together.**
+   Colour tokens, translated strings and keyboard affordances all edit the same
+   JSX lines in the same twelve files. Done separately they are three passes
+   over one surface and three sets of conflicts with whatever UI work is in
+   flight — hence **G**, alone, after the UI set is final.
+3. **A test harness earns its keep before a sweep, not after.** There is no
+   Chrome API double in the repository today, which is precisely why
+   `popup.tsx` and `background/index.ts` have no tests at all. That gap is
+   cheap now and expensive once **G** starts moving every line.
+
+Beyond that: **D**, **E** and **B** touch nearly disjoint files and can run in
+any order or in parallel. **C** and **H** both wait on **A**. **G** waits on
+**F**.
+
+---
+
+## A. Make the read path light
+
+**Blocks C and H. Do this first.**
+
+The cost, measured by deserializing representative records (`structuredClone`,
+which is the same algorithm IndexedDB uses to hand a row back, minus the disk
+read — so these are floors, not ceilings):
+
+| library                                   | read into memory | deserialize |
+| ----------------------------------------- | ---------------- | ----------- |
+| 500 records, 30% with a 180 KB screenshot | 27 MB            | ~60 ms      |
+| 2000 records, 30% with a screenshot       | 109 MB           | ~306 ms     |
+| 2000 records, all with a screenshot       | 355 MB           | ~1070 ms    |
+| 2000 records, no screenshots or vectors   | 2.5 MB           | ~26 ms      |
+
+The popup pays this before it draws the form — it reads the library only to
+rank tag suggestions — and the dashboard pays it on load and again after every
+write. `LIMITS.screenshot` allows 4 MB per record, so the top row is not the
+worst case.
+
+The constraint that dictates the fix: **IndexedDB has no projection.**
+`getAll()` returns whole records, so "read less" can only mean "store the heavy
+fields somewhere else".
+
+- A `screenshots` store keyed by resource id, holding a `Blob` rather than a
+  base64 string — base64 costs a third of its own size again, and a Blob is
+  what both sinks want anyway.
+- An `embeddings` store, same shape. `embeddingInputHash` stays on the row, so
+  `putResource` can still tell a stale vector from a current one without
+  reading any vector.
+- `listResources()` then returns rows that are a few hundred bytes each.
+  `ResourceCard` and the popup load one screenshot on demand and revoke the
+  object URL on unmount; `searchMemory` loads vectors only for the candidates
+  it is about to rank.
+
+Three things that are easy to get wrong here:
+
+- **The migration must not lose a screenshot.** Database version 6 moves each
+  base64 string into the new store, and leaves the row's string in place until
+  the move is confirmed — the one rule `migrateResource` already states is that
+  a migration may never be data loss.
+- **The guard moves with the data.** `safeImageDataUrl` exists because a
+  screenshot reaches an `<img src>`; a Blob needs the equivalent check on
+  `blob.type` against the same allow-list, and the data-URL guard stays for
+  rows arriving from a backup.
+- **The backup format still has to be one JSON file.** `exportSnapshot` reads
+  the blob store and inlines base64 as it does today (format version 3);
+  `importSnapshot` splits it back out and keeps reading version 2 files.
+
+**Done when:** a seeded 2000-record library opens the popup as fast as an empty
+one; a version 5 database upgrades with every screenshot intact; export and
+re-import of that library is byte-identical in what it restores.
+
+## B. A net to catch the sweeps
+
+Today's suite is 122 tests, all of them in `client/src/lib/`. The parts with no
+coverage are the two with the most branches — the popup's capture flow and the
+service worker — and the reason is structural: there is nothing to mock
+`chrome.*` with. Today's link fix shipped without a test for the same reason.
+
+- A Chrome API double: `tabs`, `contextMenus`, `runtime`, `storage`,
+  `notifications`, `action`, `alarms`. Enough to drive `background/index.ts` as
+  a module under test.
+- Component tests with React Testing Library — jsdom is already configured.
+  Worth covering: the popup's already-saved branch and one-click path, the
+  library's filters (including the paging reset), the edit dialog's staged
+  links, and the restore path's rejected-row count.
+- One end-to-end run with Playwright's `launchPersistentContext` and
+  `--load-extension` against the packaged folder, covering the path no unit
+  test reaches: capture → the ✓ badge → search → restore a backup. It belongs
+  in CI after `pnpm package:extension`, which already runs there.
+
+**Done when:** the four fixes in the review commit each have a test, and the
+suite fails if the link item saves the tab's URL again.
+
+## C. Find it from where you are
+
+**Needs A.**
+
+The product's claim is "name the problem, recall the path", and searching is
+currently four clicks and a page load away: popup → Library & settings → the
+Search tab. Two surfaces close that.
+
+- A search field in the popup, over the library it has already loaded (which is
+  only affordable once **A** lands). Results open in a tab; Enter opens the
+  first.
+- `"omnibox": {"keyword": "rc"}` in the manifest. `rc <query>` in the address
+  bar, with `onInputChanged` suggesting the top matches and `onInputEntered`
+  opening one. No new host access, no content script — the cheapest real
+  feature on this list.
+
+**Done when:** both reach a saved page without the dashboard being opened.
+
+## D. Getting a library in
+
+**Independent.**
+
+Recall starts empty and competes with the favourites the user has had for
+years. Importing them is the one change that makes the subject layer worth
+looking at on day one, because correlation needs a corpus to correlate.
+
+- `chrome.bookmarks` as an **optional** permission, requested when the import
+  is run rather than at install: a permission nobody has used yet is a
+  permission that should not be in the install prompt.
+- Dedup on `normalizedUrl`, exactly as capture does.
+- Imported records are `reviewed: false`. That is not a formality — a bookmark's
+  title is the page's own words, and the existing rule is that such text does
+  not lend vocabulary to the corpus until a person has looked at it.
+- A bookmark folder maps to a collection; a nested folder flattens to its leaf
+  name.
+
+**Done when:** importing 500 bookmarks produces 500 records, no duplicates
+against what was already saved, and no new vocabulary in the subject list until
+records are opened.
+
+## E. Not losing it
+
+**Independent.**
+
+The README says it plainly: if the profile goes, the library goes. The defence
+today is a reminder and a manual click, which fails exactly when someone is
+busy. A scheduled export fixes that, and it is the first thing Recall would
+write outside its own profile — so it is also the first thing that needs saying
+out loud.
+
+- `downloads` as an optional permission; an alarm-driven export to a folder the
+  user picks once, keeping the last _n_ files.
+- SECURITY.md and the README's data section gain a paragraph: what is written,
+  where, how often, and that an unencrypted export of the whole library now
+  exists on disk by default when the setting is on.
+- Off by default. The reminder stays for everyone who leaves it off.
+
+**Done when:** turning it on produces a file without further interaction, and
+turning it off leaves nothing scheduled.
+
+## F. Decide the fields that promise nothing
+
+**Before G, because G sweeps whatever UI exists.**
+
+Five things are carried, validated and exported, and read by nothing. Each one
+is a decision, not a cleanup:
+
+- **`whenToRemember`** — the product's own idea, with no surface anywhere.
+  Recommendation: expose it. One line in the capture form ("when would you want
+  this back?") is the field that makes the retrieval story true.
+- **`feedback`** — zeroed at creation, never incremented. Recommendation:
+  either wire it to a "this was the one" control in search results and give
+  `searchMemory` a usage signal, or drop it. Half of it is worse than neither.
+- **`view_history` and `lastViewedAt`** — written on every open, exported,
+  never shown. Recommendation: a "recently opened" list in the library. It is
+  the cheapest of the five.
+- **Typed relationships** — `alternative_to`, `used_with`, `solves`, `part_of`
+  are in the schema and validated; the UI only ever writes `related_to`. The
+  README lists this as roadmap; half of it already exists. Recommendation: a
+  type picker in the link row.
+- **`queryResources`** — indexed, implemented, and called by nothing, while the
+  views filter in memory. Recommendation: remove it. It reads as though reads
+  are indexed when they are not, and **A** changes what the right shape would
+  be anyway.
+
+Whatever is removed stays _readable_ in `migrateResource` and `parseSnapshot`:
+old backups still contain it.
+
+## G. One sweep: colour, language, keyboard
+
+**After F. Alone — nothing else should be editing components.**
+
+- **Dark mode does not exist**, despite a `ThemeProvider`. It is wired with
+  `switchable: false` and every colour in the app is a literal (`#FBF8F1`,
+  `#597c62`, `#D85A3E`) repeated across twelve files. The work is CSS custom
+  properties with a `prefers-color-scheme` default and a stored override — not
+  a switch.
+- **Strings are English only**, in a project whose stop-word list already
+  assumes a mixed English/Portuguese library. `chrome.i18n` with
+  `_locales/en` and `_locales/pt_BR`, and `default_locale` in the manifest.
+- **Keyboard and focus.** The card's title is a clickable `<h3>` with no role
+  and no key handler; the row actions and the link toggle appear on
+  `group-hover` with no `focus-visible` equivalent, so a keyboard user cannot
+  see what is focused; the list has no arrow-key navigation.
+
+**Done when:** the whole UI renders correctly in both schemes with no literal
+colours left in component files, `pnpm build` produces a `_locales` tree, and
+every action is reachable and visible from the keyboard alone.
+
+## H. The text of the page
+
+**Needs A.**
+
+Search reads name, tags, notes, concepts, description and address — not the
+page. "Search that reads more than the title" is true and still leaves out the
+paragraph someone actually remembers.
+
+- A readable extract at capture time (the content script already walks the DOM
+  for a snippet), capped — 20 KB is generous for prose and nothing next to a
+  screenshot.
+- Its own store, by **A**'s rule, and its own weight in `retrieval.ts`: below
+  `notes`, which the user wrote, and length-normalised like the other page
+  fields in `TYPICAL_LENGTH`.
+- **This needs an explicit opt-in and a louder note than the current one.** The
+  README already warns that a capture on a page behind a login stores that
+  page's first paragraph. Storing the body makes that warning several orders of
+  magnitude larger, and it travels in exports. The setting should be off until
+  someone turns it on having read that sentence.
+
+## I. Firefox, then the store
+
+Both are reach, not capability, which is why they are last.
+
+- **Firefox:** `browser_specific_settings` with an id and a minimum version, a
+  `browser`/`chrome` namespace shim, and a second packaging target. The
+  blockers are real but shallow: `chrome.action.openPopup`,
+  `chrome.storage.session` and `chrome.scripting` all need checking against
+  Gecko's support, and MV3 service workers differ there.
+- **Chrome Web Store:** a listing, screenshots, a privacy policy page, and a
+  justification for each permission — the README's permission table is already
+  most of that text. Until then "load unpacked" is the ceiling on who will ever
+  run this.
+
+## Deliberately not doing
+
+- **Link-rot checking.** Finding dead entries means requesting them, and
+  "Recall makes no network requests at all" is the product's central claim and
+  the reason `connect-src 'none'` is in the manifest. Not worth trading for a
+  nice-to-have, even behind a setting.
+- **Hosted sync.** The repository's roadmap has end-to-end encrypted sync, and
+  the `MemoryRepository` interface is the seam for it. Nothing in this plan
+  should be designed around it; **A** happens to make it easier by separating
+  the large fields from the small ones.

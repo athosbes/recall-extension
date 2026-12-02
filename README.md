@@ -205,6 +205,11 @@ section.
   one machine.
 - Firefox support (the code is close; the manifest and packaging are not).
 
+The engineering plan behind these — and the findings of a December 2026 code review
+that are not product features at all — is in
+[docs/improvement-plan.md](docs/improvement-plan.md), in the order the work should be
+done and with the reason for that order.
+
 ---
 
 ## License
