@@ -27,7 +27,7 @@ function openExtensionPage(search = "") {
 
 // --- install ----------------------------------------------------------------
 
-chrome.runtime.onInstalled.addListener(() => {
+function handleInstalled() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: "recall-save-selection",
@@ -57,7 +57,7 @@ chrome.runtime.onInstalled.addListener(() => {
 
   chrome.alarms.create("backup-check", { periodInMinutes: 720 });
   void chrome.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
-});
+}
 
 // --- "already saved" badge --------------------------------------------------
 
@@ -74,20 +74,20 @@ async function refreshBadge(tabId: number, url: string | undefined) {
   }
 }
 
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+function handleTabUpdated(tabId: number, changeInfo: chrome.tabs.OnUpdatedInfo, tab: chrome.tabs.Tab) {
   if (changeInfo.status === "complete" || changeInfo.url) {
     void refreshBadge(tabId, changeInfo.url ?? tab.url);
   }
-});
+}
 
-chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+async function handleTabActivated({ tabId }: chrome.tabs.OnActivatedInfo) {
   try {
     const tab = await chrome.tabs.get(tabId);
     await refreshBadge(tabId, tab.url);
   } catch {
     /* tab gone */
   }
-});
+}
 
 /** Re-reads the badge for every tab the user can currently see. */
 async function refreshVisibleBadges() {
@@ -108,13 +108,12 @@ async function refreshVisibleBadges() {
  * carries a change made in this worker — a context-menu capture. A change made
  * in the popup or the dashboard arrives as MEMORY_CHANGED_MESSAGE below, because
  * that one has to start this worker before it can tell it anything at all.
+ * `register()` at the foot of this file subscribes the first of them.
  */
 async function memoryChanged() {
   libraryCache = undefined;
   await refreshVisibleBadges();
 }
-
-onMemoryChanged(() => void memoryChanged());
 
 // --- context menus ----------------------------------------------------------
 
@@ -217,7 +216,7 @@ async function capture(target: CaptureTarget) {
   await bumpCaptureCount();
 }
 
-chrome.contextMenus.onClicked.addListener((info, tab) => {
+function handleMenuClick(info: chrome.contextMenus.OnClickData, tab: chrome.tabs.Tab | undefined) {
   if (info.menuItemId === "recall-search-selection") {
     void chrome.tabs.create({
       url: chrome.runtime.getURL(`index.html?q=${encodeURIComponent(info.selectionText ?? "")}`),
@@ -252,7 +251,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   } else if (info.menuItemId === "recall-save-page") {
     void capture({ url: tab.url, title: tab.title ?? "" });
   }
-});
+}
 
 // --- address bar ------------------------------------------------------------
 
@@ -461,7 +460,11 @@ function fromExtensionPage(sender: chrome.runtime.MessageSender) {
   return sender.id === chrome.runtime.id && (sender.url ?? "").startsWith(chrome.runtime.getURL(""));
 }
 
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+function handleRuntimeMessage(
+  request: { type?: string } | undefined,
+  sender: chrome.runtime.MessageSender,
+  sendResponse: (response: unknown) => void,
+) {
   if (request?.type === MEMORY_CHANGED_MESSAGE) {
     // Only a badge refresh, and gated anyway: a content script carries this
     // extension's id too, and the point of a listener that starts the worker is
@@ -500,7 +503,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
   return undefined;
-});
+}
 
 // --- backup reminder --------------------------------------------------------
 
@@ -552,15 +555,7 @@ async function handleNotificationClick(notificationId: string) {
   }
 }
 
-chrome.notifications.onClicked.addListener((notificationId) => {
-  void handleNotificationClick(notificationId);
-});
-
-chrome.notifications.onButtonClicked.addListener((notificationId) => {
-  void handleNotificationClick(notificationId);
-});
-
-chrome.alarms.onAlarm.addListener(async (alarm) => {
+async function handleAlarm(alarm: chrome.alarms.Alarm) {
   if (alarm.name !== "backup-check") return;
 
   const { lastBackupDate, capturesSinceBackup } = await chrome.storage.local.get([
@@ -586,4 +581,51 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
       requireInteraction: true,
     },
   );
-});
+}
+
+// --- registration -----------------------------------------------------------
+
+/**
+ * Attaches every listener above.
+ *
+ * MV3 requires them to be attached synchronously on the worker's first run, so
+ * this used to be nine `addListener` calls scattered down the file at module
+ * scope — which is why nothing in here could be imported without a browser
+ * around it, and why today's link fix shipped with no test. Naming the set
+ * changes nothing about when it happens in the extension; it means a test can
+ * start a worker on purpose against the double in `client/src/test/chrome.ts`,
+ * once per case, and know it is driving the same listeners Chrome would.
+ *
+ * Returns the one subscription that is not a Chrome event, so a test can detach
+ * it between cases. The worker never calls it: these listeners live exactly as
+ * long as the worker does.
+ */
+export function register(): () => void {
+  chrome.runtime.onInstalled.addListener(handleInstalled);
+
+  chrome.tabs.onUpdated.addListener(handleTabUpdated);
+  chrome.tabs.onActivated.addListener((activeInfo) => void handleTabActivated(activeInfo));
+
+  chrome.contextMenus.onClicked.addListener(handleMenuClick);
+  chrome.runtime.onMessage.addListener(handleRuntimeMessage);
+
+  chrome.notifications.onClicked.addListener((notificationId) => {
+    void handleNotificationClick(notificationId);
+  });
+  chrome.notifications.onButtonClicked.addListener((notificationId) => {
+    void handleNotificationClick(notificationId);
+  });
+
+  chrome.alarms.onAlarm.addListener((alarm) => void handleAlarm(alarm));
+
+  // Saving or deleting in any context should drop the cached library and update
+  // the badge immediately rather than waiting for the next navigation. This is
+  // the in-worker channel of the two `memoryChanged` documents.
+  return onMemoryChanged(() => void memoryChanged());
+}
+
+// A service worker is started by being loaded: there is no other entry point,
+// and the listeners have to exist by the time this first run returns. The guard
+// is for the only other context that loads this file — a test, which has no
+// `chrome` global yet at import and calls `register()` itself.
+if (typeof chrome !== "undefined" && chrome.runtime?.id) register();
