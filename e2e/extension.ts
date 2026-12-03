@@ -43,11 +43,18 @@ export const test = base.extend<ExtensionFixtures>({
       // channel is the new one, where they do — so this runs headless on a CI
       // machine with no display, without `xvfb` in front of it.
       //
-      // Overridable because Playwright's own Chromium needs a Visual C++
-      // runtime that not every Windows machine has, and "it will not start" is
-      // a poor reason to be unable to run this at all: RECALL_E2E_CHANNEL=chrome
-      // (or msedge) runs it against a browser already installed. CI uses the
-      // default, which is the one the extension is packaged for.
+      // Overridable because Playwright's own Chromium does not start on every
+      // Windows machine, and "it will not start" is a poor reason to be unable
+      // to run this at all: RECALL_E2E_CHANNEL=chrome (or msedge) runs it
+      // against a browser already installed. CI uses the default, which is the
+      // one the extension is packaged for.
+      //
+      // That escape hatch is the second thing to try, not the first. A stable
+      // Chrome release no longer honours `--load-extension`, so the browser
+      // comes up with no extension in it and every test times out waiting for
+      // the service worker. When the failure is "the side-by-side configuration
+      // is incorrect", the browser is fine and its directory is not: install it
+      // outside %LOCALAPPDATA% with PLAYWRIGHT_BROWSERS_PATH (see the README).
       channel: process.env.RECALL_E2E_CHANNEL ?? "chromium",
       // Headless unless asked otherwise. A stable Chrome or Edge release only
       // loads an unpacked extension with a window on screen, so a local run

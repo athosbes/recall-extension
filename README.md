@@ -162,11 +162,29 @@ pnpm dev                  # rebuild on change; reload the extension in chrome://
 pnpm check                # TypeScript
 pnpm lint                 # ESLint
 pnpm test                 # Vitest
+pnpm test:e2e             # Playwright, against the packaged extension
 pnpm build                # production build into dist/public
 pnpm package:extension    # loadable folder in dist/recall-chromium-extension
 pnpm validate:manifest    # the checks Chrome performs, with readable errors
 pnpm zip                  # build, package and archive with a checksum
 ```
+
+`test:e2e` needs `pnpm build && pnpm package:extension` first — it loads the
+packaged folder into a real browser profile. Playwright's own Chromium does not
+start from every directory on Windows: the loader asks Windows for a private
+assembly named after its version, and on a machine where that lookup fails under
+`%LOCALAPPDATA%` the launch dies with "the side-by-side configuration is
+incorrect" before any of this repository's code runs. Installing the browsers
+somewhere else is the fix, and `PLAYWRIGHT_BROWSERS_PATH` is how:
+
+```bash
+PLAYWRIGHT_BROWSERS_PATH=~/playwright-browsers pnpm exec playwright install chromium
+PLAYWRIGHT_BROWSERS_PATH=~/playwright-browsers pnpm test:e2e
+```
+
+Failing that, `RECALL_E2E_CHANNEL=chrome RECALL_E2E_HEADED=1 pnpm test:e2e` runs
+against an installed browser — though a stable Chrome release no longer honours
+`--load-extension`, so the extension will not be there to test.
 
 ```text
 ├── assets/icon.svg              # icon source; `pnpm icons` renders the PNGs
