@@ -333,3 +333,96 @@ describe("the popup collecting a pending screenshot", () => {
     expect(screen.queryByAltText("Captured area")).toBeNull();
   });
 });
+
+// The search row is why the popup is more than a capture form: the claim is
+// that you find a page by describing it, and before this the only way to do
+// that was four steps away — the toolbar icon, the library link, a page load
+// and a tab.
+describe("searching the library from the popup", () => {
+  const opened = vi.fn();
+
+  beforeAll(() => {
+    // Spied once for the whole block, like `close` above: the popup opens a
+    // result in a tab, and jsdom's `window.open` is not implemented.
+    vi.spyOn(window, "open").mockImplementation(opened as unknown as typeof window.open);
+  });
+
+  beforeEach(async () => {
+    opened.mockClear();
+    // An unsaved page, so the capture form is what the search has to replace.
+    chrome = installChrome({
+      tabs: [{ id: 1, url: "https://example.com/unsaved", title: "Something else", active: true }],
+    });
+    await repository.putResource(makeResource({ name: "Playwright", url: PAGE, domain: "playwright.dev" }));
+    await repository.putResource(
+      makeResource({
+        name: "Postgres indexing",
+        url: "https://pg.example/indexes",
+        domain: "pg.example",
+        notes: "partial indexes are the trick",
+      }),
+    );
+  });
+
+  const search = async (query: string) => {
+    openPopup();
+    const box = await screen.findByLabelText("Search your library");
+    await userEvent.type(box, query);
+    return box;
+  };
+
+  it("shows what matches and stands down the capture form", async () => {
+    await search("postgres");
+
+    expect(await screen.findByText("Postgres indexing")).toBeTruthy();
+    expect(screen.getByText(/pg\.example/)).toBeTruthy();
+    // The page in front of you is not what you opened this for.
+    expect(screen.queryByRole("button", { name: /Save to Recall/ })).toBeNull();
+  });
+
+  it("opens the best match on enter, and counts the visit against the words typed", async () => {
+    await search("postgres");
+    await screen.findByText("Postgres indexing");
+
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() =>
+      expect(opened).toHaveBeenCalledWith("https://pg.example/indexes", "_blank", "noopener,noreferrer"),
+    );
+    // What the history is for: not that a page was opened, but what you were
+    // looking for when it answered.
+    const history = await repository.listViewHistory();
+    expect(history.map((entry) => [entry.resourceName, entry.query])).toEqual([
+      ["Postgres indexing", "postgres"],
+    ]);
+  });
+
+  it("gives the capture form back when the search is cleared", async () => {
+    await search("postgres");
+    await screen.findByText("Postgres indexing");
+
+    await userEvent.click(screen.getByRole("button", { name: "Clear the search" }));
+
+    expect(await screen.findByRole("button", { name: /Save to Recall/ })).toBeTruthy();
+    expect(screen.queryByText("Postgres indexing")).toBeNull();
+  });
+
+  it("says so when nothing matches", async () => {
+    await search("kubernetes");
+    expect(await screen.findByText("Nothing in your library matches that.")).toBeTruthy();
+  });
+
+  it("refuses to open an entry that does not point at a web address", async () => {
+    // Records are the user's own, but one can have arrived in a backup file,
+    // and a "javascript:" URL opened from here would run in the tab.
+    await repository.putResource(
+      makeResource({ name: "Dangerous leftover", url: "javascript:alert(document.cookie)" }),
+    );
+    await search("dangerous");
+
+    await userEvent.click(await screen.findByText("Dangerous leftover"));
+
+    expect(await screen.findByText("That entry does not point at a web address.")).toBeTruthy();
+    expect(opened).not.toHaveBeenCalled();
+  });
+});

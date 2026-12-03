@@ -64,6 +64,14 @@ export interface FakeNotification {
   requireInteraction?: boolean;
 }
 
+/** A node of the bookmark tree, as much of one as the import reads. */
+export interface FakeBookmarkNode {
+  title?: string;
+  url?: string;
+  dateAdded?: number;
+  children?: FakeBookmarkNode[];
+}
+
 export interface FakeAlarm {
   name: string;
   periodInMinutes?: number;
@@ -168,6 +176,14 @@ export interface FakeChrome {
   scripting: {
     executeScript(details: { target: { tabId: number }; files: string[] }): Promise<unknown[]>;
   };
+  permissions: {
+    request(request: { permissions: string[] }): Promise<boolean>;
+    remove(request: { permissions: string[] }): Promise<boolean>;
+    contains(request: { permissions: string[] }): Promise<boolean>;
+  };
+  bookmarks: {
+    getTree(): Promise<FakeBookmarkNode[]>;
+  };
 
   // --- what the test reads back ---
   /** Badge text per tab id. "" is Chrome's way of saying "no badge". */
@@ -185,6 +201,16 @@ export interface FakeChrome {
   defaultSuggestion?: string;
   injectedScripts: { tabId: number; files: string[] }[];
   popupOpenCount: number;
+  /** Each `permissions.request`, in order, as the user was asked. */
+  permissionRequests: string[][];
+  /**
+   * What is granted right now.
+   *
+   * A set rather than a log because the question a test asks about an optional
+   * permission is not only "was it requested" but "is it still held" — the
+   * bookmark import is supposed to hand it back.
+   */
+  grantedPermissions: Set<string>;
   local: StorageBag;
   session: StorageBag;
 
@@ -197,6 +223,10 @@ export interface FakeChrome {
   setVisibleTabImage(dataUrl: string): void;
   /** Make `action.openPopup()` refuse, the way Chrome does outside a gesture. */
   refusePopup(refuse: boolean): void;
+  /** What the user does at the permission prompt. Granting is the default. */
+  answerPermissionRequest(grant: boolean): void;
+  /** The tree `bookmarks.getTree()` hands back. */
+  setBookmarkTree(tree: FakeBookmarkNode[]): void;
   /** A sender that passes the extension-page check in the worker. */
   extensionPageSender(): chrome.runtime.MessageSender;
 }
@@ -226,6 +256,8 @@ export function installChrome(options: InstallOptions = {}): FakeChrome {
   let tabs: FakeTab[] = [];
   let visibleTabImage = "data:image/png;base64,iVBORw0KGgo=";
   let popupRefused = false;
+  let permissionGranted = true;
+  let bookmarkTree: FakeBookmarkNode[] = [];
 
   const fake: FakeChrome = {
     runtime: {
@@ -343,6 +375,34 @@ export function installChrome(options: InstallOptions = {}): FakeChrome {
       },
     },
 
+    permissions: {
+      request: async ({ permissions }) => {
+        fake.permissionRequests.push([...permissions]);
+        if (!permissionGranted) return false;
+        for (const permission of permissions) fake.grantedPermissions.add(permission);
+        return true;
+      },
+      remove: async ({ permissions }) => {
+        for (const permission of permissions) fake.grantedPermissions.delete(permission);
+        return true;
+      },
+      contains: async ({ permissions }) =>
+        permissions.every((permission) => fake.grantedPermissions.has(permission)),
+    },
+
+    bookmarks: {
+      // Strict, like Chrome: the namespace exists because the manifest lists
+      // `bookmarks` as optional, and calling it without the grant fails. A
+      // permissive double here would hide the one ordering that matters — the
+      // request has to come before the read.
+      getTree: async () => {
+        if (!fake.grantedPermissions.has("bookmarks")) {
+          throw new Error("The 'bookmarks' permission is required.");
+        }
+        return bookmarkTree;
+      },
+    },
+
     badgeText: new Map(),
     badgeTitle: new Map(),
     menuItems: [],
@@ -352,6 +412,8 @@ export function installChrome(options: InstallOptions = {}): FakeChrome {
     navigatedTabs: [],
     injectedScripts: [],
     popupOpenCount: 0,
+    permissionRequests: [],
+    grantedPermissions: new Set(),
     local,
     session,
 
@@ -371,6 +433,8 @@ export function installChrome(options: InstallOptions = {}): FakeChrome {
     },
     setVisibleTabImage: (dataUrl) => void (visibleTabImage = dataUrl),
     refusePopup: (refuse) => void (popupRefused = refuse),
+    answerPermissionRequest: (grant) => void (permissionGranted = grant),
+    setBookmarkTree: (tree) => void (bookmarkTree = tree),
     // Both halves matter: a content script carries the extension's id too, and
     // only the URL tells the worker it is talking to one of its own pages.
     extensionPageSender: () =>

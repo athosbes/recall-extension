@@ -5,7 +5,7 @@ import { Toaster } from "sonner";
 import { SettingsView } from "./SettingsView";
 import { repository } from "@/lib/memory";
 import { CONFIRM_BEFORE_SAVE } from "@/lib/settings";
-import { installChrome, uninstallChrome, type FakeChrome } from "@/test/chrome";
+import { installChrome, uninstallChrome, type FakeBookmarkNode, type FakeChrome } from "@/test/chrome";
 import { makeResource } from "@/test/resources";
 import { resetToasts } from "@/test/toasts";
 
@@ -299,5 +299,102 @@ describe("SettingsView's review-before-saving switch", () => {
         "false",
       ),
     );
+  });
+});
+
+// The import writes hundreds of records at once and the user will not read
+// them, so what is tested here is the part they do see: that they were asked
+// before anything was read, told what was found before anything was written,
+// and that the permission did not stay granted afterwards.
+describe("SettingsView's bookmark import", () => {
+  /** The shape `getTree()` returns: one unnamed super-root over the containers. */
+  const tree = (...roots: FakeBookmarkNode[]): FakeBookmarkNode[] => [{ children: roots }];
+
+  const startImport = () =>
+    userEvent.click(screen.getByRole("button", { name: /import browser bookmarks/i }));
+
+  it("asks first, shows what it found, and imports when confirmed", async () => {
+    chrome.setBookmarkTree(
+      tree({
+        title: "Bookmarks bar",
+        children: [
+          {
+            title: "Rust",
+            children: [
+              { title: "Tokio", url: "https://tokio.rs/", dateAdded: Date.UTC(2020, 0, 2) },
+              { title: "Serde", url: "https://serde.rs/" },
+            ],
+          },
+          { title: "A bookmarklet", url: "javascript:void(0)" },
+        ],
+      }),
+    );
+    openSettings([]);
+    await startImport();
+
+    // Asked at the moment of use, and asked before the tree was read: the
+    // double refuses `getTree` without the grant.
+    expect(chrome.permissionRequests).toEqual([["bookmarks"]]);
+
+    // Nothing is written yet — the panel reports, then the user decides.
+    const confirm = await screen.findByRole("button", { name: /Import 2/ });
+    expect(screen.getByText(/1 skipped/)).toBeTruthy();
+    await expect(repository.listResources()).resolves.toHaveLength(0);
+
+    await userEvent.click(confirm);
+
+    expect(await screen.findByText("Imported 2 bookmarks into 1 new collection.")).toBeTruthy();
+    const imported = await repository.listResources();
+    expect(imported.map((entry) => entry.name).sort()).toEqual(["Serde", "Tokio"]);
+    // The folder the user made is the collection; the container above it is not.
+    const collections = await repository.listCollections();
+    expect(collections.map((entry) => entry.name)).toEqual(["Rust"]);
+    // Unreviewed, so a thousand page titles do not reshape the subject list.
+    expect(imported.every((entry) => entry.reviewed === false)).toBe(true);
+
+    // Handed back: Recall needed it for the seconds the read took.
+    await waitFor(() => expect(chrome.grantedPermissions.has("bookmarks")).toBe(false));
+  });
+
+  it("reads nothing when the prompt is refused", async () => {
+    chrome.answerPermissionRequest(false);
+    chrome.setBookmarkTree(tree({ title: "Bookmarks bar", children: [{ url: "https://tokio.rs/" }] }));
+    openSettings([]);
+    await startImport();
+
+    expect(
+      await screen.findByText("Recall cannot read your bookmarks without that permission."),
+    ).toBeTruthy();
+    await expect(repository.listResources()).resolves.toHaveLength(0);
+    // Not "could not read your bookmarks": refusing is an answer, not a fault.
+    expect(screen.queryByText("Could not read your bookmarks.")).toBeNull();
+  });
+
+  it("says so when every bookmark is already saved", async () => {
+    // Through the repository, so the stored key is normalized the way capture
+    // writes it — which is what the import matches against.
+    await repository.putResource(makeResource({ name: "Tokio", url: "https://tokio.rs/docs" }));
+    chrome.setBookmarkTree(
+      // Same page, reached the way a newsletter link would write it.
+      tree({ title: "Bookmarks bar", children: [{ url: "https://www.tokio.rs/docs/?utm_source=x#top" }] }),
+    );
+    openSettings([]);
+    await startImport();
+
+    expect(await screen.findByText("Nothing new to import. All 1 are already in your library.")).toBeTruthy();
+    await expect(repository.listResources()).resolves.toHaveLength(1);
+    await waitFor(() => expect(chrome.grantedPermissions.has("bookmarks")).toBe(false));
+  });
+
+  it("writes nothing when the import is cancelled", async () => {
+    chrome.setBookmarkTree(tree({ title: "Bookmarks bar", children: [{ url: "https://tokio.rs/" }] }));
+    openSettings([]);
+    await startImport();
+
+    await userEvent.click(await screen.findByRole("button", { name: /^Cancel$/ }));
+
+    await expect(repository.listResources()).resolves.toHaveLength(0);
+    await waitFor(() => expect(chrome.grantedPermissions.has("bookmarks")).toBe(false));
+    expect(screen.getByRole("button", { name: /import browser bookmarks/i })).toBeTruthy();
   });
 });
