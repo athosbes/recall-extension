@@ -51,9 +51,23 @@ pnpm lint
 pnpm test
 ```
 
-CI runs all of these plus a build, a package and a manifest validation on every pull
-request, and uploads the built extension as an artifact so a reviewer can load your
-branch.
+There is also an end-to-end run, which loads the packaged extension into a real browser
+and is kept out of `pnpm test` so that one stays fast:
+
+```bash
+pnpm build && pnpm package:extension
+pnpm exec playwright install chromium
+pnpm test:e2e
+```
+
+It needs Playwright's own Chromium: an unpacked extension does not load from the command
+line in a stable Chrome, and not at all in the old headless mode. If that build will not
+start on your machine, `RECALL_E2E_CHANNEL=msedge RECALL_E2E_HEADED=1 pnpm test:e2e` runs
+it against an installed browser instead.
+
+CI runs all of these plus a build, a package, a manifest validation and the end-to-end
+run on every pull request, and uploads the built extension as an artifact so a reviewer
+can load your branch.
 
 ## Where things live
 

@@ -29,6 +29,25 @@ All notable changes to Recall are documented here. The format follows
   collision rather than a discovery. Anything that matches a field is still ranked on
   the total, so a weak match the vector lifts over the bar is still lifted over it.
 
+### Testing
+
+- **A Chrome API double, and the first tests the service worker and the popup have
+  ever had.** The two files with the most branches in the project had no coverage, and
+  the reason was structural rather than neglect: nothing in the repository stood in for
+  `chrome.*`, so neither could be imported under test at all — which is how the
+  context-menu fix below came to ship without a test. `client/src/test/chrome.ts` is
+  enough of `tabs`, `contextMenus`, `runtime`, `storage`, `notifications`, `action`,
+  `omnibox` and `alarms` to start the worker and drive it. The suite grows by 130 tests,
+  and each of the fixes below now has one; reverting the link fix fails seven of them.
+  The address bar is covered too — what it offers, what it escapes, and that enter files
+  the visit under the words typed rather than the address handed back.
+- **Component tests** over the capture flow, the library's filters and paging, the edit
+  dialog's staged links and the restore path's rejected-row count.
+- **An end-to-end run** (`pnpm test:e2e`) that loads the packaged extension into a real
+  browser and takes a library through restore, filtering, search, export, delete and
+  restore again. It runs in CI after the packaging step, and deliberately not as part of
+  `pnpm test`, which has to stay quick.
+
 ### Fixed
 
 - **"Undo" after a delete put back less than the delete took.** It re-saved the row the
@@ -54,6 +73,18 @@ All notable changes to Recall are documented here. The format follows
   and the button underneath offered to show more of a list that had already ended. Every
   filter now goes through one setter that resets the page, so the next filter added
   cannot forget to.
+
+### Known issues
+
+- **The ✓ badge does not appear on a page you saved in an earlier session.** The
+  service worker asks Chrome for the current tab's address, and Chrome only answers
+  with the `tabs` permission, or for a tab the user has just invoked the toolbar action
+  on — and the manifest asks for neither. So the ✓ does appear immediately after a
+  capture, while that grant is still live, and not on the next visit, which is the case
+  the README describes. The fix is a permission decision rather than a patch: `tabs`
+  would let Recall read the address of every tab you open, which is a real cost for a
+  product whose case is that it reads nothing. The end-to-end run pins the current
+  behaviour so that whoever takes that decision sees it.
 
 ## [1.0.0]
 

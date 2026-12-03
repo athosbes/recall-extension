@@ -11,6 +11,8 @@ build/
 # Test output
 coverage/
 *.tsbuildinfo
+test-results/
+playwright-report/
 
 # Environment
 .env

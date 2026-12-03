@@ -36,7 +36,19 @@ export default tseslint.config(
     },
   },
   {
-    files: ["scripts/**/*.mjs", "*.config.{js,ts}"],
+    files: ["scripts/**/*.mjs", "e2e/**/*.mjs", "*.config.{js,ts}"],
     languageOptions: { ecmaVersion: 2022, globals: globals.node },
+  },
+  {
+    // The end-to-end run drives a browser from Node, and the code it evaluates
+    // inside the extension is browser code with `chrome` in scope.
+    files: ["e2e/**/*.ts"],
+    languageOptions: {
+      ecmaVersion: 2022,
+      globals: { ...globals.node, chrome: "readonly" },
+    },
+    rules: {
+      "no-console": ["warn", { allow: ["warn", "error"] }],
+    },
   },
 );
