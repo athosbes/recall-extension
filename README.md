@@ -91,6 +91,7 @@ Then load `dist/recall-chromium-extension` as an unpacked extension.
 | Search your library              | Type in the box at the top of the popup — <kbd>Enter</kbd> opens the best match                                                      |
 | Search from the address bar      | Type `rc`, then <kbd>Tab</kbd> or <kbd>Space</kbd>, then what you remember about the page                                            |
 | Import your bookmarks            | **Library & settings** → **Backup & data** → **Import browser bookmarks**                                                            |
+| Back up without remembering to   | **Library & settings** → **Backup & data** → **Export a backup every day**                                                           |
 | Open the library                 | The **Library & settings** link at the bottom of the popup                                                                           |
 | Check if a page is saved         | The ✓ badge on the toolbar icon                                                                                                      |
 
@@ -116,9 +117,10 @@ is typed after its own keyword, and only while that keyword is active.
 
 One permission is **optional**, so it is not in the install prompt:
 
-| Permission  | Why                                                                                                    |
-| ----------- | ------------------------------------------------------------------------------------------------------ |
-| `bookmarks` | Read your bookmark tree when you run the import. Asked for at that moment, and given back when it ends |
+| Permission  | Why                                                                                                                                                                                                                              |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bookmarks` | Read your bookmark tree when you run the import. Asked for at that moment, and given back when it ends                                                                                                                           |
+| `downloads` | Write the daily backup file, and delete the older ones it wrote. Asked for when you turn that switch on, and given back when you turn it off — it is kept while the switch is on, because the export runs when you are not there |
 
 ---
 
@@ -131,6 +133,25 @@ the Network tab, or by reading `client/src/`, which contains no `fetch` call at 
 The flip side of that is real: **if the browser profile goes, so does your library.**
 Recall asks the browser for persistent storage and reminds you to back up weekly or
 every 50 captures, but exporting now and then is worth the ten seconds.
+
+### Backing up on a schedule
+
+**Export a backup every day** in the settings turns that reminder into a file. It is
+off until you turn it on, and worth knowing before you do:
+
+- It writes to a **Recall backups** folder in whatever the browser uses as its
+  download directory. You cannot point it somewhere else — `chrome.downloads` only
+  writes under that directory, and the API that would let you pick a folder cannot be
+  used by anything running while you are away.
+- One file a day, unencrypted JSON, containing **everything you saved** — notes,
+  screenshots, and the page text described above, from pages behind a login included.
+  Anything that can read your downloads folder can read it: backup software and sync
+  clients included. That is the trade for a copy that outlives the profile.
+- Recall keeps the five most recent files it wrote and deletes its own older ones. It
+  matches them by folder _and_ name, so a backup you exported by hand — which has the
+  same name, one directory up — is never touched.
+- If you revoke the `downloads` permission, the next scheduled run turns the setting
+  off and tells you, rather than failing silently every day.
 
 ### What a capture records
 

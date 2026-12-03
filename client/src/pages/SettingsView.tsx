@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Bookmark, Download, Loader2, ShieldCheck, Upload } from "lucide-react";
+import { AlertTriangle, Bookmark, CalendarClock, Download, Loader2, ShieldCheck, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -7,7 +7,15 @@ import { Switch } from "@/components/ui/switch";
 import { repository } from "@/lib/memory";
 import { collectBookmarks, planBookmarkImport, type BookmarkImportPlan } from "@/lib/bookmarks";
 import { downloadJson } from "@/lib/capture";
-import { CONFIRM_BEFORE_SAVE_DEFAULT, readConfirmBeforeSave, writeConfirmBeforeSave } from "@/lib/settings";
+import {
+  AUTO_BACKUP_DEFAULT,
+  CONFIRM_BEFORE_SAVE_DEFAULT,
+  readAutoBackup,
+  readConfirmBeforeSave,
+  writeAutoBackup,
+  writeConfirmBeforeSave,
+} from "@/lib/settings";
+import { BACKUP_FOLDER, BACKUP_KEEP } from "@/lib/backup";
 import type { MemoryResource } from "@/types/memory";
 
 interface SettingsViewProps {
@@ -228,6 +236,14 @@ export function SettingsView({ resources }: SettingsViewProps) {
 
       <section className="rounded-2xl border border-[#c9d3c3] bg-white p-8 shadow-sm">
         <div className="mb-2 flex items-center gap-2">
+          <CalendarClock size={20} className="text-[#597c62]" />
+          <h2 className="font-serif text-xl font-bold">Back up on its own</h2>
+        </div>
+        <AutoBackupToggle />
+      </section>
+
+      <section className="rounded-2xl border border-[#c9d3c3] bg-white p-8 shadow-sm">
+        <div className="mb-2 flex items-center gap-2">
           <Bookmark size={20} className="text-[#597c62]" />
           <h2 className="font-serif text-xl font-bold">Bring in your bookmarks</h2>
         </div>
@@ -334,6 +350,96 @@ export function SettingsView({ resources }: SettingsViewProps) {
         <ConfirmBeforeSaveToggle />
       </section>
     </div>
+  );
+}
+
+/**
+ * The switch that turns the scheduled export on.
+ *
+ * Two things make this more than a boolean. The permission has to be requested
+ * before anything is awaited, because Chrome only honours the request while the
+ * click that started it is still the current user gesture — the same rule the
+ * bookmark import follows. And unlike the import, the permission is *kept*: the
+ * export runs with nobody present, so handing it back after the first file
+ * would break every run after it. Turning the switch off is what gives it back.
+ *
+ * Nothing here writes a file. The worker owns the schedule and the export, and
+ * reacts to the stored value, so this stays a switch over one setting.
+ */
+function AutoBackupToggle() {
+  const [enabled, setEnabled] = useState(AUTO_BACKUP_DEFAULT);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    void readAutoBackup().then(setEnabled);
+  }, []);
+
+  const enable = async () => {
+    if (typeof chrome === "undefined" || !chrome.permissions?.request) {
+      toast.error("Open Recall from its toolbar icon to turn this on.");
+      return;
+    }
+
+    let granted = false;
+    try {
+      granted = await chrome.permissions.request({ permissions: ["downloads"] });
+    } catch (cause) {
+      console.error("[Recall] Download permission request failed:", cause);
+    }
+
+    if (!granted) {
+      toast.info("Recall cannot write backup files without that permission.");
+      return;
+    }
+
+    setEnabled(true);
+    await writeAutoBackup(true);
+    toast.success("Automatic backups are on. Today's file is being written now.");
+  };
+
+  const disable = async () => {
+    setEnabled(false);
+    await writeAutoBackup(false);
+    try {
+      await chrome.permissions.remove({ permissions: ["downloads"] });
+    } catch {
+      // The setting is off either way, which is what stops the schedule.
+    }
+    toast.info("Automatic backups are off. The files already written are left alone.");
+  };
+
+  return (
+    <>
+      <div className="mb-6 flex items-center justify-between rounded-xl border border-[#c9d3c3] bg-[#ecf3e9]/30 p-4">
+        <div className="space-y-0.5 pr-6">
+          <Label htmlFor="auto-backup" className="text-sm font-bold">
+            Export a backup every day
+          </Label>
+          <p className="text-[10px] leading-relaxed text-[#7a8c7b]">
+            Writes your whole library to <span className="font-bold">{BACKUP_FOLDER}</span> in your downloads
+            folder, once a day, without asking. Recall keeps the {BACKUP_KEEP} most recent files it wrote and
+            deletes its own older ones — it never touches a backup you exported by hand.
+          </p>
+        </div>
+        <Switch
+          id="auto-backup"
+          checked={enabled}
+          disabled={busy}
+          onCheckedChange={(checked) => {
+            // Not awaited here on purpose: `enable` has to reach
+            // `permissions.request` while this click is still the gesture.
+            setBusy(true);
+            void (checked ? enable() : disable()).finally(() => setBusy(false));
+          }}
+        />
+      </div>
+
+      <p className="text-xs leading-relaxed text-[#627168]">
+        The file is unencrypted JSON and contains everything you saved, including the text and screenshots of
+        pages behind a login. Anything with access to your downloads folder — backup software and sync clients
+        included — can read it. That is the trade for a copy that survives the profile.
+      </p>
+    </>
   );
 }
 

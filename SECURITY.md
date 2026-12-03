@@ -28,6 +28,13 @@ surfaces are:
   enforced by the browser rather than by review — if you are adding something that
   needs the network, that policy is the conversation to have first, and
   `scripts/validate-manifest.mjs` will fail the build until it happens.
+- Anything that writes the library outside the browser profile other than the two
+  paths meant to: the **Export full backup** button, and the **Export a backup every
+  day** setting, which is off until it is turned on. Both write unencrypted JSON, to
+  the download directory and nowhere else. The scheduled one also deletes files — only
+  in its own `Recall backups` folder, only ones matching the name it writes, and only
+  after a new one has landed; a path that lets it delete anything else is a bug of the
+  worst kind here. See `lib/backup.ts`.
 - Content injected into the dashboard or popup from captured page metadata.
 - Anything that lets a visited page decide what your library says about itself.
   Titles, descriptions, keywords and headings are page-supplied and are used as
@@ -39,5 +46,7 @@ surfaces are:
 
 - An attacker who already has access to the browser profile. Local storage is not
   encrypted at rest, and Recall does not claim it is.
-- Backup files you export. They are plain JSON and contain everything you saved —
-  protect them accordingly.
+- Backup files, exported by hand or written by the daily setting. They are plain JSON
+  and contain everything you saved — protect them accordingly. With the setting on,
+  such a file exists on disk by default, is replaced daily, and is readable by anything
+  that can read your downloads folder.

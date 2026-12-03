@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { Toaster } from "sonner";
 import { SettingsView } from "./SettingsView";
 import { repository } from "@/lib/memory";
-import { CONFIRM_BEFORE_SAVE } from "@/lib/settings";
+import { AUTO_BACKUP, CONFIRM_BEFORE_SAVE } from "@/lib/settings";
 import { installChrome, uninstallChrome, type FakeBookmarkNode, type FakeChrome } from "@/test/chrome";
 import { makeResource } from "@/test/resources";
 import { resetToasts } from "@/test/toasts";
@@ -396,5 +396,67 @@ describe("SettingsView's bookmark import", () => {
     await expect(repository.listResources()).resolves.toHaveLength(0);
     await waitFor(() => expect(chrome.grantedPermissions.has("bookmarks")).toBe(false));
     expect(screen.getByRole("button", { name: /import browser bookmarks/i })).toBeTruthy();
+  });
+});
+
+// This switch writes an unencrypted copy of the whole library to disk, so what
+// is tested is the asking: that the permission is requested before the setting
+// is stored, that a refusal leaves the switch alone, and that turning it off
+// hands the permission back. The export itself belongs to the worker and is
+// tested there.
+describe("SettingsView's automatic backup switch", () => {
+  const autoBackup = () => screen.findByRole("switch", { name: /Export a backup every day/ });
+
+  it("is off until somebody turns it on", async () => {
+    openSettings();
+
+    expect((await autoBackup()).getAttribute("aria-checked")).toBe("false");
+    expect(chrome.local[AUTO_BACKUP]).toBeUndefined();
+  });
+
+  it("asks for permission to write files before storing the setting", async () => {
+    openSettings();
+
+    await userEvent.setup().click(await autoBackup());
+
+    await waitFor(() => expect(chrome.local[AUTO_BACKUP]).toBe(true));
+    expect(chrome.permissionRequests).toEqual([["downloads"]]);
+    expect(chrome.grantedPermissions.has("downloads")).toBe(true);
+  });
+
+  it("leaves the switch off when the prompt is refused", async () => {
+    chrome.answerPermissionRequest(false);
+    openSettings();
+
+    await userEvent.setup().click(await autoBackup());
+
+    expect(await screen.findByText("Recall cannot write backup files without that permission.")).toBeTruthy();
+    // Nothing stored, so the worker schedules nothing: a switch that said "on"
+    // here would promise a file that could never be written.
+    expect(chrome.local[AUTO_BACKUP]).toBeUndefined();
+    expect((await autoBackup()).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("hands the permission back when it is turned off", async () => {
+    chrome = installChrome({ local: { [AUTO_BACKUP]: true } });
+    chrome.grantedPermissions.add("downloads");
+    openSettings();
+
+    await waitFor(async () => expect((await autoBackup()).getAttribute("aria-checked")).toBe("true"));
+    await userEvent.setup().click(await autoBackup());
+
+    await waitFor(() => expect(chrome.local[AUTO_BACKUP]).toBe(false));
+    // Kept while it is on, because the export runs with nobody present —
+    // unlike the bookmark import, which gives it back after one read.
+    expect(chrome.grantedPermissions.has("downloads")).toBe(false);
+  });
+
+  it("says where the files go and that older ones are deleted", async () => {
+    openSettings();
+
+    // The one promise worth stating in the UI, because it is the one that
+    // would be data loss if it were not true.
+    expect(await screen.findByText(/never touches a backup you exported by hand/)).toBeTruthy();
+    expect(screen.getByText("Recall backups")).toBeTruthy();
   });
 });

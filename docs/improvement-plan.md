@@ -209,7 +209,32 @@ records are opened.
 
 ## E. Not losing it
 
-**Independent.**
+**Independent. Done** — `lib/backup.ts` holds the rules, the service worker owns
+the schedule and the export, `downloads` is optional, and the switch lives in
+**Backup & data**. Off by default; the reminder stays for everyone who leaves it
+off.
+
+Three things the plan did not say:
+
+- **The folder cannot be the user's choice.** `chrome.downloads` writes only
+  under the browser's own download directory, and the one API that does let
+  someone pick a folder — `showDirectoryPicker` — hands back a handle that needs
+  a document and a fresh user gesture to use again. A backup that has to ask
+  permission every day is not a scheduled backup, so the price of running
+  unattended is a fixed `Recall backups` subfolder.
+- **A service worker cannot make a blob URL.** Chrome does not expose
+  `URL.createObjectURL` for a Blob there, so the download is pointed at a base64
+  data URL built by hand — and the JSON cannot go straight into `btoa`, which
+  takes bytes: one accented character in a page title throws, and every library
+  has one.
+- **The pruning is the dangerous half, not the writing.** A backup exported by
+  hand carries exactly the name this feature writes, one directory up, so a
+  match on the file name alone would have this delete the user's own backups.
+  The folder is the only thing separating ours from theirs, which is why
+  `isScheduledBackup` is strict about it and why the ids come back oldest first.
+  The scheduled run also has to write the same two storage keys the manual
+  export writes, or the weekly reminder goes on nagging the one person who
+  automated the problem away.
 
 The README says it plainly: if the profile goes, the library goes. The defence
 today is a reminder and a manual click, which fails exactly when someone is

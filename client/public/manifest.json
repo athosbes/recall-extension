@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Local-first bookmarking: capture a page with its context, then find it again by describing it.",
   "permissions": ["activeTab", "scripting", "storage", "contextMenus", "alarms", "notifications"],
-  "optional_permissions": ["bookmarks"],
+  "optional_permissions": ["bookmarks", "downloads"],
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'none'; img-src 'self' data:; connect-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src 'none'; worker-src 'self'"
   },

@@ -1,12 +1,20 @@
 // Recall — background service worker.
 //
 // Runs the work that must outlive the popup: the "already saved" toolbar badge,
-// context-menu captures, the backup reminder, and area-screenshot capture (which
-// cannot live in the popup, because clicking the page to drag closes the popup
-// and tears down its message port).
+// context-menu captures, the backup reminder, the scheduled export, and
+// area-screenshot capture (which cannot live in the popup, because clicking the
+// page to drag closes the popup and tears down its message port).
 
 import { clampText, createId, LIMITS, repository } from "@/lib/memory";
 import { MEMORY_CHANGED_MESSAGE, onMemoryChanged } from "@/lib/events";
+import {
+  AUTO_BACKUP_ALARM,
+  AUTO_BACKUP_PERIOD_MINUTES,
+  backupFilename,
+  snapshotDataUrl,
+  supersededBackups,
+} from "@/lib/backup";
+import { AUTO_BACKUP, readAutoBackup, writeAutoBackup } from "@/lib/settings";
 import { defaultSuggestion, omniboxSuggestions } from "@/lib/omnibox";
 import { searchMemory } from "@/lib/retrieval";
 import { domainOf, normalizeUrl, safeHttpUrl } from "@/lib/url";
@@ -19,6 +27,7 @@ const BADGE_COLOR = "#597c62";
 const BACKUP_NOTIFICATION_ID = "recall-backup-reminder";
 const SCREENSHOT_NOTIFICATION_ID = "recall-screenshot-ready";
 const LINK_REFUSED_NOTIFICATION_ID = "recall-link-refused";
+const AUTO_BACKUP_NOTIFICATION_ID = "recall-auto-backup-stopped";
 
 /** Opens one of the extension's own pages in a new tab. */
 function openExtensionPage(search = "") {
@@ -56,6 +65,11 @@ function handleInstalled() {
   });
 
   chrome.alarms.create("backup-check", { periodInMinutes: 720 });
+  // Chrome drops an extension's alarms when it updates, so the schedule has to
+  // be put back rather than assumed. This is why "backup-check" is created
+  // here and not once at install: the same applies to the export, with the
+  // difference that it is only scheduled when the setting is on.
+  void reconcileAutoBackup();
   void chrome.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
 }
 
@@ -535,7 +549,7 @@ function notify(
 async function handleNotificationClick(notificationId: string) {
   await chrome.notifications.clear(notificationId);
 
-  if (notificationId === BACKUP_NOTIFICATION_ID) {
+  if (notificationId === BACKUP_NOTIFICATION_ID || notificationId === AUTO_BACKUP_NOTIFICATION_ID) {
     await openExtensionPage("?tab=settings");
     return;
   }
@@ -552,6 +566,10 @@ async function handleNotificationClick(notificationId: string) {
 }
 
 async function handleAlarm(alarm: chrome.alarms.Alarm) {
+  if (alarm.name === AUTO_BACKUP_ALARM) {
+    await runScheduledBackup();
+    return;
+  }
   if (alarm.name !== "backup-check") return;
 
   const { lastBackupDate, capturesSinceBackup } = await chrome.storage.local.get([
@@ -577,6 +595,123 @@ async function handleAlarm(alarm: chrome.alarms.Alarm) {
       requireInteraction: true,
     },
   );
+}
+
+// --- scheduled backup -------------------------------------------------------
+
+/**
+ * Brings the alarm into line with the stored setting.
+ *
+ * The setting is the single source of truth and this is the only thing that
+ * schedules or unschedules, which is what makes "turning it off leaves nothing
+ * scheduled" true however it was turned off — from the settings page, from
+ * another window's settings page, or by this worker giving up below.
+ */
+async function reconcileAutoBackup(): Promise<boolean> {
+  const enabled = await readAutoBackup();
+  if (enabled) chrome.alarms.create(AUTO_BACKUP_ALARM, { periodInMinutes: AUTO_BACKUP_PERIOD_MINUTES });
+  else await chrome.alarms.clear(AUTO_BACKUP_ALARM);
+  return enabled;
+}
+
+/**
+ * Deletes the backups this feature wrote that are past the keep count.
+ *
+ * Only ever its own files, matched on folder and name, and only after a new one
+ * has landed — see `lib/backup.ts` for why that matching is strict. Each
+ * removal is attempted on its own: a file the user has already moved or deleted
+ * makes `removeFile` reject, and that is not a reason to leave the rest.
+ */
+async function pruneOldBackups() {
+  const items = await chrome.downloads.search({});
+  for (const id of supersededBackups(items)) {
+    try {
+      await chrome.downloads.removeFile(id);
+    } catch {
+      // Already gone from disk. Erasing the record below is still right.
+    }
+    try {
+      await chrome.downloads.erase({ id });
+    } catch {
+      // Chrome kept the row. Harmless: the next run will try again.
+    }
+  }
+}
+
+/**
+ * One scheduled export.
+ *
+ * Re-reads the setting rather than trusting the alarm, because an alarm that
+ * fires after the setting went off is a copy of the library written to disk by
+ * something the user switched off — the exact surprise this feature has to not
+ * produce.
+ *
+ * The permission check is the other half of that. `downloads` is optional, the
+ * user can revoke it in `chrome://extensions` at any time, and this runs with
+ * nobody present to ask. So a missing permission turns the setting off and says
+ * so once, rather than failing quietly every day.
+ */
+async function runScheduledBackup() {
+  if (!(await readAutoBackup())) {
+    await chrome.alarms.clear(AUTO_BACKUP_ALARM);
+    return;
+  }
+
+  if (!(await chrome.permissions.contains({ permissions: ["downloads"] }))) {
+    await writeAutoBackup(false);
+    await chrome.alarms.clear(AUTO_BACKUP_ALARM);
+    await notify(
+      AUTO_BACKUP_NOTIFICATION_ID,
+      "Recall: automatic backups stopped",
+      "Recall no longer has permission to save files, so the daily backup is off. Click here to turn it back on.",
+      { buttons: [{ title: "Open backup settings" }], requireInteraction: true },
+    );
+    return;
+  }
+
+  try {
+    const snapshot = await repository.exportSnapshot();
+    await chrome.downloads.download({
+      url: snapshotDataUrl(snapshot),
+      filename: backupFilename(new Date()),
+      conflictAction: "uniquify",
+      // Never a dialog. A scheduled job cannot answer one, and a save-as box
+      // appearing on its own would be the worst version of this feature.
+      saveAs: false,
+    });
+
+    // The same two keys the manual export writes, so the reminder and the
+    // "last backup" line in settings count a scheduled file as a backup. They
+    // did not before, and the result was a nag about backing up addressed to
+    // the one person who had automated it.
+    await chrome.storage.local.set({ lastBackupDate: Date.now(), capturesSinceBackup: 0 });
+
+    await pruneOldBackups();
+  } catch (cause) {
+    console.error("[Recall] The scheduled backup failed:", cause);
+    await notify(
+      AUTO_BACKUP_NOTIFICATION_ID,
+      "Recall: backup failed",
+      "Recall could not write today's backup. Your library is untouched — click here to export one by hand.",
+      { buttons: [{ title: "Open backup settings" }] },
+    );
+  }
+}
+
+/**
+ * Watches the setting itself instead of waiting to be told.
+ *
+ * A message from the settings page would do the same job on the happy path and
+ * miss every other one: a second options tab, or this worker turning the
+ * setting off. Storage is where the value lives, so storage is what to watch.
+ */
+async function handleStorageChanged(changes: Record<string, chrome.storage.StorageChange>, area: string) {
+  if (area !== "local" || !(AUTO_BACKUP in changes)) return;
+
+  // Turning it on exports immediately. Waiting up to a day for the first file
+  // would mean a switch that appears to do nothing, and the reassurance people
+  // want from this is seeing the file.
+  if (await reconcileAutoBackup()) await runScheduledBackup();
 }
 
 // --- registration -----------------------------------------------------------
@@ -618,6 +753,8 @@ export function register(): () => void {
   });
 
   chrome.alarms.onAlarm.addListener((alarm) => void handleAlarm(alarm));
+
+  chrome.storage.onChanged.addListener((changes, area) => void handleStorageChanged(changes, area));
 
   // Saving or deleting in any context should drop the cached library and update
   // the badge immediately rather than waiting for the next navigation. This is

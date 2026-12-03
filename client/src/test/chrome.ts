@@ -84,6 +84,28 @@ export const EXTENSION_ID = "recalltestextensionidaaaaaaaaaaaa";
 export const EXTENSION_ORIGIN = `chrome-extension://${EXTENSION_ID}/`;
 
 type StorageBag = Record<string, unknown>;
+type StorageChanges = Record<string, chrome.storage.StorageChange>;
+
+/**
+ * Where the double says the browser puts downloads.
+ *
+ * A Windows path, with backslashes, because that is the shape `downloads.search`
+ * reports and the pruning in `lib/backup.ts` has to split a path it did not
+ * write. A double that handed back the tidy forward-slashed name the code
+ * passed in would agree with the code and disagree with Chrome.
+ */
+export const DOWNLOAD_DIR = "C:\\Users\\test\\Downloads";
+
+export interface FakeDownload {
+  id: number;
+  /** The absolute path, as Chrome reports it. */
+  filename: string;
+  /** What the download was pointed at — a data URL, for Recall's backups. */
+  url: string;
+  startTime: string;
+  state: "complete" | "in_progress" | "interrupted";
+  exists: boolean;
+}
 
 /**
  * One `chrome.storage` area.
@@ -93,7 +115,7 @@ type StorageBag = Record<string, unknown>;
  * a double that supports less than the code does fails in the test rather than
  * in the browser.
  */
-function storageArea(bag: StorageBag) {
+function storageArea(bag: StorageBag, announce: (changes: StorageChanges) => void = () => {}) {
   return {
     async get(keys?: string | string[] | StorageBag | null): Promise<StorageBag> {
       if (keys === undefined || keys === null) return { ...bag };
@@ -108,13 +130,26 @@ function storageArea(bag: StorageBag) {
       return out;
     },
     async set(items: StorageBag): Promise<void> {
+      const changes: StorageChanges = {};
+      for (const [key, newValue] of Object.entries(items)) {
+        changes[key] = { oldValue: bag[key], newValue };
+      }
       Object.assign(bag, items);
+      announce(changes);
     },
     async remove(keys: string | string[]): Promise<void> {
-      for (const key of Array.isArray(keys) ? keys : [keys]) delete bag[key];
+      const changes: StorageChanges = {};
+      for (const key of Array.isArray(keys) ? keys : [keys]) {
+        if (key in bag) changes[key] = { oldValue: bag[key] };
+        delete bag[key];
+      }
+      announce(changes);
     },
     async clear(): Promise<void> {
+      const changes: StorageChanges = {};
+      for (const key of Object.keys(bag)) changes[key] = { oldValue: bag[key] };
       for (const key of Object.keys(bag)) delete bag[key];
+      announce(changes);
     },
   };
 }
@@ -156,6 +191,7 @@ export interface FakeChrome {
   storage: {
     local: ReturnType<typeof storageArea>;
     session: ReturnType<typeof storageArea>;
+    onChanged: FakeEvent<[StorageChanges, string]>;
   };
   notifications: {
     create(id: string, options: Record<string, unknown>): Promise<string>;
@@ -171,7 +207,19 @@ export interface FakeChrome {
   };
   alarms: {
     create(name: string, info: { periodInMinutes?: number }): void;
+    clear(name: string): Promise<boolean>;
     onAlarm: FakeEvent<[FakeAlarm]>;
+  };
+  downloads: {
+    download(options: {
+      url: string;
+      filename: string;
+      conflictAction?: string;
+      saveAs?: boolean;
+    }): Promise<number>;
+    search(query: Record<string, unknown>): Promise<FakeDownload[]>;
+    removeFile(id: number): Promise<void>;
+    erase(query: { id: number }): Promise<number[]>;
   };
   scripting: {
     executeScript(details: { target: { tabId: number }; files: string[] }): Promise<unknown[]>;
@@ -192,7 +240,20 @@ export interface FakeChrome {
   badgeColor?: string;
   menuItems: FakeMenuItem[];
   notificationLog: FakeNotification[];
+  /** Every `alarms.create`, in order. */
   alarmLog: FakeAlarm[];
+  /**
+   * What is scheduled right now, by name.
+   *
+   * Separate from the log because "it was scheduled at some point" and "it is
+   * scheduled" are different questions, and turning the daily export off is
+   * supposed to answer the second one with no.
+   */
+  scheduledAlarms: Map<string, FakeAlarm>;
+  /** The files on disk, newest last, as `downloads.search` would report them. */
+  downloadedFiles: FakeDownload[];
+  /** Ids whose file was deleted with `removeFile`, in order. */
+  removedFiles: number[];
   /** URLs handed to `tabs.create`, in order. */
   openedTabs: string[];
   /** URLs handed to `tabs.update` — where the address bar sent the current tab. */
@@ -227,6 +288,10 @@ export interface FakeChrome {
   answerPermissionRequest(grant: boolean): void;
   /** The tree `bookmarks.getTree()` hands back. */
   setBookmarkTree(tree: FakeBookmarkNode[]): void;
+  /** Files the download directory already holds; paths may be relative. */
+  setDownloads(items: Partial<FakeDownload>[]): FakeDownload[];
+  /** Make the next `downloads.download` reject, the way a full disk would. */
+  refuseDownloads(refuse: boolean): void;
   /** A sender that passes the extension-page check in the worker. */
   extensionPageSender(): chrome.runtime.MessageSender;
 }
@@ -258,6 +323,12 @@ export function installChrome(options: InstallOptions = {}): FakeChrome {
   let popupRefused = false;
   let permissionGranted = true;
   let bookmarkTree: FakeBookmarkNode[] = [];
+  let downloadsRefused = false;
+  let nextDownloadId = 1;
+
+  /** Mirrors Chrome: a relative name is resolved under the download directory. */
+  const absolute = (filename: string) =>
+    /^[a-zA-Z]:[\\/]/.test(filename) ? filename : `${DOWNLOAD_DIR}\\${filename.replace(/\//g, "\\")}`;
 
   const fake: FakeChrome = {
     runtime: {
@@ -323,7 +394,23 @@ export function installChrome(options: InstallOptions = {}): FakeChrome {
       onClicked: fakeEvent(),
     },
 
-    storage: { local: storageArea(local), session: storageArea(session) },
+    storage: {
+      local: storageArea(local, (changes) => {
+        // Chrome delivers this to every context including the one that wrote,
+        // and asynchronously. Both matter: the worker turns the export off from
+        // inside its own handler, and a synchronous re-entry would be a nicer
+        // ordering than the one that ships.
+        if (Object.keys(changes).length > 0) {
+          void Promise.resolve().then(() => fake.storage.onChanged.emit(changes, "local"));
+        }
+      }),
+      session: storageArea(session, (changes) => {
+        if (Object.keys(changes).length > 0) {
+          void Promise.resolve().then(() => fake.storage.onChanged.emit(changes, "session"));
+        }
+      }),
+      onChanged: fakeEvent(),
+    },
 
     notifications: {
       create: async (id, options) => {
@@ -364,8 +451,54 @@ export function installChrome(options: InstallOptions = {}): FakeChrome {
     },
 
     alarms: {
-      create: (name, info) => void fake.alarmLog.push({ name, ...info }),
+      create: (name, info) => {
+        fake.alarmLog.push({ name, ...info });
+        fake.scheduledAlarms.set(name, { name, ...info });
+      },
+      clear: async (name) => fake.scheduledAlarms.delete(name),
       onAlarm: fakeEvent(),
+    },
+
+    downloads: {
+      download: async ({ url, filename, conflictAction }) => {
+        if (downloadsRefused) throw new Error("Download failed: DISK_FULL");
+
+        let path = absolute(filename);
+        if (conflictAction === "uniquify") {
+          // Chrome's own answer to a name that is taken, and the reason
+          // `isScheduledBackup` has to accept " (1)": two runs in one day.
+          let attempt = 0;
+          while (fake.downloadedFiles.some((item) => item.filename === path)) {
+            attempt += 1;
+            path = absolute(filename.replace(/(\.[^.]+)$/, ` (${attempt})$1`));
+          }
+        }
+
+        const id = nextDownloadId++;
+        fake.downloadedFiles.push({
+          id,
+          filename: path,
+          url,
+          startTime: new Date().toISOString(),
+          state: "complete",
+          exists: true,
+        });
+        return id;
+      },
+      search: async () => fake.downloadedFiles.map((item) => ({ ...item })),
+      removeFile: async (id) => {
+        const item = fake.downloadedFiles.find((entry) => entry.id === id);
+        // Chrome rejects rather than shrugging, and the pruning depends on being
+        // able to carry on past a file the user has already moved away.
+        if (!item || !item.exists) throw new Error("Download file not found");
+        item.exists = false;
+        fake.removedFiles.push(id);
+      },
+      erase: async ({ id }) => {
+        const before = fake.downloadedFiles.length;
+        fake.downloadedFiles = fake.downloadedFiles.filter((item) => item.id !== id);
+        return before === fake.downloadedFiles.length ? [] : [id];
+      },
     },
 
     scripting: {
@@ -408,6 +541,9 @@ export function installChrome(options: InstallOptions = {}): FakeChrome {
     menuItems: [],
     notificationLog: [],
     alarmLog: [],
+    scheduledAlarms: new Map(),
+    downloadedFiles: [],
+    removedFiles: [],
     openedTabs: [],
     navigatedTabs: [],
     injectedScripts: [],
@@ -435,6 +571,19 @@ export function installChrome(options: InstallOptions = {}): FakeChrome {
     refusePopup: (refuse) => void (popupRefused = refuse),
     answerPermissionRequest: (grant) => void (permissionGranted = grant),
     setBookmarkTree: (tree) => void (bookmarkTree = tree),
+    setDownloads: (items) => {
+      fake.downloadedFiles = items.map((item, index) => ({
+        id: item.id ?? nextDownloadId++,
+        filename: absolute(item.filename ?? `download-${index}.bin`),
+        url: item.url ?? "data:application/json;base64,e30=",
+        startTime: item.startTime ?? new Date(Date.now() - (items.length - index) * 86_400_000).toISOString(),
+        state: item.state ?? "complete",
+        exists: item.exists ?? true,
+      }));
+      nextDownloadId = Math.max(nextDownloadId, ...fake.downloadedFiles.map((item) => item.id + 1));
+      return fake.downloadedFiles;
+    },
+    refuseDownloads: (refuse) => void (downloadsRefused = refuse),
     // Both halves matter: a content script carries the extension's id too, and
     // only the URL tells the worker it is talking to one of its own pages.
     extensionPageSender: () =>

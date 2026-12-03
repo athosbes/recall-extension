@@ -20,22 +20,66 @@ export const CONFIRM_BEFORE_SAVE = "confirmBeforeSave";
  */
 export const CONFIRM_BEFORE_SAVE_DEFAULT = true;
 
+export const AUTO_BACKUP = "autoBackup";
+
+/**
+ * Off by default, and this one is not a style choice.
+ *
+ * Turning it on writes an unencrypted copy of the whole library to disk, every
+ * day, outside the profile — the one thing Recall otherwise never does. That is
+ * worth having and it is not something to discover afterwards, so it waits for
+ * a deliberate switch. The weekly reminder stays for everyone who leaves it off.
+ */
+export const AUTO_BACKUP_DEFAULT = false;
+
 const available = () => typeof chrome !== "undefined" && Boolean(chrome.storage?.local);
 
-/** Whether the popup should hold the capture form open instead of saving at once. */
-export async function readConfirmBeforeSave(): Promise<boolean> {
-  if (!available()) return CONFIRM_BEFORE_SAVE_DEFAULT;
+/**
+ * One reader for both switches, because the fallbacks are the interesting part
+ * and they were written twice the moment there were two of them. A value left
+ * by an older build can be any shape, and a storage read can fail outright;
+ * either way the answer is the default, which is the safe side of both
+ * switches by construction.
+ */
+async function readBoolean(key: string, fallback: boolean): Promise<boolean> {
+  if (!available()) return fallback;
   try {
-    const stored = await chrome.storage.local.get(CONFIRM_BEFORE_SAVE);
-    const value = stored?.[CONFIRM_BEFORE_SAVE];
-    return typeof value === "boolean" ? value : CONFIRM_BEFORE_SAVE_DEFAULT;
+    const stored = await chrome.storage.local.get(key);
+    const value = stored?.[key];
+    return typeof value === "boolean" ? value : fallback;
   } catch {
-    // A storage read that fails must not turn one-click saving on by accident.
-    return CONFIRM_BEFORE_SAVE_DEFAULT;
+    return fallback;
   }
 }
 
-export async function writeConfirmBeforeSave(value: boolean): Promise<void> {
+async function writeBoolean(key: string, value: boolean): Promise<void> {
   if (!available()) return;
-  await chrome.storage.local.set({ [CONFIRM_BEFORE_SAVE]: value });
+  await chrome.storage.local.set({ [key]: value });
+}
+
+/** Whether the popup should hold the capture form open instead of saving at once. */
+export function readConfirmBeforeSave(): Promise<boolean> {
+  return readBoolean(CONFIRM_BEFORE_SAVE, CONFIRM_BEFORE_SAVE_DEFAULT);
+}
+
+export function writeConfirmBeforeSave(value: boolean): Promise<void> {
+  return writeBoolean(CONFIRM_BEFORE_SAVE, value);
+}
+
+/** Whether the service worker should export the library to disk on a schedule. */
+export function readAutoBackup(): Promise<boolean> {
+  return readBoolean(AUTO_BACKUP, AUTO_BACKUP_DEFAULT);
+}
+
+/**
+ * Turns the schedule on or off.
+ *
+ * Nothing here touches the alarm. The worker watches this value through
+ * `chrome.storage.onChanged` and owns the schedule, so that the stored setting
+ * and what is scheduled cannot disagree — including when the setting is
+ * changed by something that is not the settings page, which is what happens
+ * when the worker itself gives up after losing the download permission.
+ */
+export function writeAutoBackup(value: boolean): Promise<void> {
+  return writeBoolean(AUTO_BACKUP, value);
 }

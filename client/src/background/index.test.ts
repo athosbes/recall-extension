@@ -792,3 +792,266 @@ describe("the address bar", () => {
     expect(chrome.openedTabs).toEqual([`${DASHBOARD}?q=javascript%3Aalert(document.cookie)`]);
   });
 });
+
+describe("the scheduled backup", () => {
+  const ALARM = "auto-backup";
+
+  /** What the download was actually pointed at, decoded back into a snapshot. */
+  function writtenSnapshot(url: string) {
+    const binary = atob(url.replace(/^data:application\/json;base64,/, ""));
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
+  }
+
+  /** A worker whose profile has already granted the optional permission. */
+  function startWithDownloads(options: Parameters<typeof startWorker>[0] = {}) {
+    const fake = startWorker(options);
+    fake.grantedPermissions.add("downloads");
+    return fake;
+  }
+
+  // The plan's own done-when, in two halves: a file with no further
+  // interaction, and a schedule for tomorrow.
+  it("writes a file and schedules the next one as soon as it is turned on", async () => {
+    startWithDownloads();
+    await repository.putResource(makeResource({ name: "Postgres indexing" }));
+
+    await chrome.storage.local.set({ autoBackup: true });
+    await settle();
+
+    expect(chrome.downloadedFiles).toHaveLength(1);
+    expect(chrome.downloadedFiles[0].filename).toContain("Recall backups");
+    expect(chrome.downloadedFiles[0].filename).toMatch(/recall-backup-\d{4}-\d{2}-\d{2}\.json$/);
+    expect(chrome.scheduledAlarms.get(ALARM)?.periodInMinutes).toBe(24 * 60);
+  });
+
+  it("puts the library in the file, not a promise of one", async () => {
+    startWithDownloads();
+    await repository.putResource(makeResource({ name: "Postgres indexing" }));
+
+    await chrome.storage.local.set({ autoBackup: true });
+    await settle();
+
+    const snapshot = writtenSnapshot(chrome.downloadedFiles[0].url);
+    expect(snapshot.resources.map((resource: { name: string }) => resource.name)).toEqual([
+      "Postgres indexing",
+    ]);
+  });
+
+  // The other half of the done-when.
+  it("leaves nothing scheduled when it is turned off", async () => {
+    startWithDownloads({ local: { autoBackup: true } });
+    chrome.runtime.onInstalled.emit();
+    await settle();
+    expect(chrome.scheduledAlarms.has(ALARM)).toBe(true);
+
+    await chrome.storage.local.set({ autoBackup: false });
+    await settle();
+
+    expect(chrome.scheduledAlarms.has(ALARM)).toBe(false);
+  });
+
+  // Chrome drops an extension's alarms when it updates, so a schedule that is
+  // only ever created by the switch is a schedule that stops at the next
+  // release without anyone touching the switch.
+  it("puts the schedule back after an update, because Chrome discards alarms", async () => {
+    startWithDownloads({ local: { autoBackup: true } });
+
+    chrome.runtime.onInstalled.emit();
+    await settle();
+
+    expect(chrome.scheduledAlarms.has(ALARM)).toBe(true);
+  });
+
+  it("schedules nothing on a profile that never turned it on", async () => {
+    startWithDownloads();
+
+    chrome.runtime.onInstalled.emit();
+    await settle();
+
+    expect(chrome.scheduledAlarms.has(ALARM)).toBe(false);
+    expect(chrome.downloadedFiles).toEqual([]);
+  });
+
+  it("exports again when the daily alarm fires", async () => {
+    startWithDownloads({ local: { autoBackup: true } });
+
+    chrome.alarms.onAlarm.emit({ name: ALARM });
+    await settle();
+
+    expect(chrome.downloadedFiles).toHaveLength(1);
+  });
+
+  // An alarm can outlive the setting: it fires once more after the switch went
+  // off, and a copy of the library on disk is not what "off" should produce.
+  it("writes nothing when the alarm fires after it was turned off", async () => {
+    startWithDownloads({ local: { autoBackup: false } });
+
+    chrome.alarms.onAlarm.emit({ name: ALARM });
+    await settle();
+
+    expect(chrome.downloadedFiles).toEqual([]);
+    expect(chrome.scheduledAlarms.has(ALARM)).toBe(false);
+  });
+
+  it("counts a scheduled file as a backup, so the reminder stops nagging", async () => {
+    startWithDownloads({
+      local: { autoBackup: true, lastBackupDate: Date.now() - 30 * 86_400_000, capturesSinceBackup: 70 },
+    });
+
+    chrome.alarms.onAlarm.emit({ name: ALARM });
+    await settle();
+
+    expect(chrome.local.capturesSinceBackup).toBe(0);
+    expect(Date.now() - (chrome.local.lastBackupDate as number)).toBeLessThan(5000);
+
+    // And the proof that it is the same two keys: the reminder, run straight
+    // after, now has nothing to say.
+    chrome.alarms.onAlarm.emit({ name: "backup-check" });
+    await settle();
+    expect(chrome.notificationLog).toEqual([]);
+  });
+
+  it("claims no backup when the download fails, and says so", async () => {
+    startWithDownloads({ local: { autoBackup: true, capturesSinceBackup: 12 } });
+    chrome.refuseDownloads(true);
+
+    chrome.alarms.onAlarm.emit({ name: ALARM });
+    await settle();
+
+    expect(chrome.downloadedFiles).toEqual([]);
+    // A failed write that resets the counter would silence the reminder about
+    // a backup that does not exist.
+    expect(chrome.local.capturesSinceBackup).toBe(12);
+    expect(chrome.local.lastBackupDate).toBeUndefined();
+    expect(chrome.notificationLog[0].message).toContain("could not write today's backup");
+  });
+
+  // `downloads` is optional and revocable from chrome://extensions, and this
+  // runs with nobody there to ask. Failing quietly every day is the behaviour
+  // to avoid.
+  it("gives up and says so when the permission has been revoked", async () => {
+    startWorker({ local: { autoBackup: true } });
+
+    chrome.alarms.onAlarm.emit({ name: ALARM });
+    await settle();
+
+    expect(chrome.downloadedFiles).toEqual([]);
+    expect(chrome.local.autoBackup).toBe(false);
+    expect(chrome.scheduledAlarms.has(ALARM)).toBe(false);
+    expect(chrome.notificationLog[0].title).toBe("Recall: automatic backups stopped");
+    expect(chrome.notificationLog[0].buttons).toEqual([{ title: "Open backup settings" }]);
+  });
+
+  it("sends a click on that notice to the settings tab", async () => {
+    startWorker({ local: { autoBackup: true } });
+    chrome.alarms.onAlarm.emit({ name: ALARM });
+    await settle();
+
+    chrome.notifications.onClicked.emit("recall-auto-backup-stopped");
+    await settle();
+
+    expect(chrome.openedTabs).toEqual([
+      "chrome-extension://recalltestextensionidaaaaaaaaaaaa/index.html?tab=settings",
+    ]);
+  });
+
+  it("is not woken by every other thing written to storage", async () => {
+    startWithDownloads({ local: { autoBackup: true } });
+
+    await chrome.storage.local.set({ capturesSinceBackup: 4 });
+    await settle();
+
+    expect(chrome.downloadedFiles).toEqual([]);
+  });
+
+  describe("keeping the last five", () => {
+    /** Five of its own files already on disk, oldest first. */
+    function fiveOldBackups() {
+      return chrome.setDownloads(
+        [1, 2, 3, 4, 5].map((day) => ({
+          id: day,
+          filename: `Recall backups/recall-backup-2026-01-0${day}.json`,
+          startTime: new Date(2026, 0, day).toISOString(),
+        })),
+      );
+    }
+
+    it("deletes the oldest once a sixth has landed", async () => {
+      startWithDownloads({ local: { autoBackup: true } });
+      fiveOldBackups();
+
+      chrome.alarms.onAlarm.emit({ name: ALARM });
+      await settle();
+
+      expect(chrome.removedFiles).toEqual([1]);
+      expect(chrome.downloadedFiles.map((item) => item.id)).not.toContain(1);
+      expect(chrome.downloadedFiles).toHaveLength(5);
+    });
+
+    it("deletes nothing while there are five or fewer", async () => {
+      startWithDownloads({ local: { autoBackup: true } });
+      chrome.setDownloads([
+        { id: 1, filename: "Recall backups/recall-backup-2026-01-01.json" },
+        { id: 2, filename: "Recall backups/recall-backup-2026-01-02.json" },
+      ]);
+
+      chrome.alarms.onAlarm.emit({ name: ALARM });
+      await settle();
+
+      expect(chrome.removedFiles).toEqual([]);
+      expect(chrome.downloadedFiles).toHaveLength(3);
+    });
+
+    // The one that would be data loss: a manual export carries the same name
+    // one directory up, and six of them is a normal download history.
+    it("never touches a backup the user exported by hand", async () => {
+      startWithDownloads({ local: { autoBackup: true } });
+      chrome.setDownloads(
+        [1, 2, 3, 4, 5, 6].map((day) => ({
+          id: day,
+          filename: `recall-backup-2026-02-0${day}.json`,
+          startTime: new Date(2026, 1, day).toISOString(),
+        })),
+      );
+
+      chrome.alarms.onAlarm.emit({ name: ALARM });
+      await settle();
+
+      expect(chrome.removedFiles).toEqual([]);
+      expect(chrome.downloadedFiles).toHaveLength(7);
+    });
+
+    it("carries on past a file the user has already deleted", async () => {
+      startWithDownloads({ local: { autoBackup: true } });
+      // Seven of its own, so two are past the keep count once today's lands —
+      // and the older of those two is already gone from disk.
+      chrome.setDownloads([
+        {
+          id: 90,
+          filename: "Recall backups/recall-backup-2025-12-30.json",
+          startTime: new Date(2025, 11, 30).toISOString(),
+          exists: false,
+        },
+        {
+          id: 91,
+          filename: "Recall backups/recall-backup-2025-12-31.json",
+          startTime: new Date(2025, 11, 31).toISOString(),
+        },
+        ...[1, 2, 3, 4, 5].map((day) => ({
+          id: day,
+          filename: `Recall backups/recall-backup-2026-01-0${day}.json`,
+          startTime: new Date(2026, 0, day).toISOString(),
+        })),
+      ]);
+
+      chrome.alarms.onAlarm.emit({ name: ALARM });
+      await settle();
+
+      // The missing one is left out rather than erased: nothing to delete, and
+      // erasing the row would hide that a day's backup never landed.
+      expect(chrome.removedFiles).toEqual([91, 1]);
+      expect(chrome.downloadedFiles.some((item) => item.id === 90)).toBe(true);
+    });
+  });
+});
