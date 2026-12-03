@@ -19,7 +19,6 @@ async function makeResource(overrides: Partial<MemoryResource>): Promise<MemoryR
     collectionIds: [],
     notes: "",
     source: { title: "", url: "https://example.com/page", domain: "example.com", savedAt: now },
-    feedback: { useful: 0, veryUseful: 0, notUseful: 0 },
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -202,5 +201,83 @@ describe("page-controlled text does not buy rank", () => {
     const results = await searchMemory([short, long], "redis pipelining");
     expect(results).toHaveLength(2);
     expect(results[0].lexicalScore).toBe(results[1].lexicalScore);
+  });
+});
+
+// The field the product is named after, finally searchable. It is the only text
+// in a record that is neither the page's words nor a label: the sentence someone
+// wrote about when they would want the page back.
+describe("the cue field in search", () => {
+  it("finds a page by the reason it was kept, with nothing else matching", async () => {
+    const kept = await makeResource({
+      id: "res_kept",
+      name: "Row-level locking",
+      description: "SELECT … FOR UPDATE and friends",
+      whenToRemember: ["next time two jobs fight over the same row"],
+    });
+
+    const [top] = await searchMemory([kept], "two jobs fight over the same row");
+    expect(top?.resource.id).toBe("res_kept");
+    expect(top?.matchedFields).toContain("whenToRemember");
+  });
+
+  it("outranks a page that only matches on its tags or description", async () => {
+    const cued = await makeResource({
+      id: "res_cued",
+      name: "Row-level locking",
+      whenToRemember: ["deadlocks in the nightly job"],
+    });
+    const tagged = await makeResource({
+      id: "res_tagged",
+      name: "Postgres manual",
+      tags: ["deadlocks"],
+      description: "Everything about deadlocks in the nightly job",
+    });
+
+    const results = await searchMemory([tagged, cued], "deadlocks in the nightly job");
+    expect(results[0]?.resource.id).toBe("res_cued");
+  });
+
+  // Exempt from the length cap, for the same reason notes are: a page never
+  // writes this field, so there is no stuffed version of it to defend against.
+  it("is not diluted by being long", async () => {
+    const short = await makeResource({ id: "res_short", whenToRemember: ["postgres indexes"] });
+    const long = await makeResource({
+      id: "res_long",
+      whenToRemember: ["postgres indexes", "x".repeat(600)],
+    });
+
+    const [a, b] = await Promise.all([
+      searchMemory([short], "postgres indexes"),
+      searchMemory([long], "postgres indexes"),
+    ]);
+    expect(b[0].score).toBeCloseTo(a[0].score, 10);
+  });
+
+  // The unreviewed discount applies to what a page claims about itself. This
+  // field is typed by the person saving, so a one-click save that was never
+  // opened has nothing in it to discount.
+  it("counts in full on a record nobody has reviewed", async () => {
+    const reviewed = await makeResource({
+      id: "res_reviewed",
+      whenToRemember: ["rebuilding the search index"],
+      reviewed: true,
+    });
+    const unreviewed = await makeResource({
+      id: "res_unreviewed",
+      whenToRemember: ["rebuilding the search index"],
+      reviewed: false,
+    });
+
+    const [a, b] = await Promise.all([
+      searchMemory([reviewed], "rebuilding the search index"),
+      searchMemory([unreviewed], "rebuilding the search index"),
+    ]);
+    expect(b[0].score).toBeCloseTo(a[0].score, 10);
+  });
+
+  it("is quiet when it is empty, which is every record saved before it existed", async () => {
+    const old = await makeResource({ id: "res_old", name: "Playwright", whenToRemember: [] });
+    expect(await searchMemory([old], "anything else")).toEqual([]);
   });
 });

@@ -7,6 +7,11 @@ import { cosineSimilarity, embedText, tokenize } from "@/lib/ai";
  */
 const WEIGHTS = {
   name: 10,
+  // Just under the title, and above every label. It is the only text in a
+  // record that is neither the page's words nor a category: the sentence
+  // someone wrote about when they would want the page back. If this field
+  // matches a query, it is almost by definition the right record.
+  whenToRemember: 8,
   tags: 7,
   concepts: 5,
   description: 4,
@@ -28,11 +33,13 @@ type Field = keyof typeof WEIGHTS;
  * honest records nothing — a real title is nowhere near 140 characters — and
  * makes the stuffed one worth about what a single term in it should be.
  *
- * `notes` and `url` are exempt. Notes are the one field a page never writes,
- * and someone who keeps long notes should not be punished for it.
+ * `notes`, `whenToRemember` and `url` are exempt. The first two are the fields
+ * a page never writes, and nobody stuffs their own note or their own reason for
+ * keeping something.
  */
 const TYPICAL_LENGTH: Record<Field, number> = {
   name: 140,
+  whenToRemember: Number.POSITIVE_INFINITY,
   tags: 200,
   concepts: 300,
   description: 400,
@@ -63,6 +70,8 @@ function fieldText(resource: MemoryResource, field: Field): string {
       return resource.tags.join(" ");
     case "concepts":
       return resource.concepts.join(" ");
+    case "whenToRemember":
+      return resource.whenToRemember.join(" ");
     case "description":
       return resource.description;
     case "notes":

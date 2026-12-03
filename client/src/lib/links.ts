@@ -1,4 +1,4 @@
-import type { MemoryRelationship } from "@/types/memory";
+import type { MemoryRelationship, RelationshipType } from "@/types/memory";
 
 /**
  * Hand-made links between saved pages.
@@ -9,20 +9,50 @@ import type { MemoryRelationship } from "@/types/memory";
  * removing a link has to look for both orderings.
  */
 
+/** The kind a link is when nobody said. Every link stored before F has it. */
+export const DEFAULT_LINK_TYPE: RelationshipType = "related_to";
+
+/** What each link says: the stored vocabulary, in the order the picker shows. */
+export const LINK_TYPE_LABELS: Record<RelationshipType, string> = {
+  related_to: "Related to",
+  alternative_to: "Alternative to",
+  used_with: "Used with",
+  solves: "Solves",
+  part_of: "Part of",
+};
+
 export interface LinkDiff {
   added: string[];
   removed: string[];
+  /** Linked before and after, but saying something different now. */
+  retyped: string[];
 }
 
-/** What changed between the links a resource had and the ones it should have. */
-export function diffLinks(current: Set<string>, next: Set<string>): LinkDiff {
+/**
+ * What changed between the links a resource had and the ones it should have.
+ *
+ * Three lists rather than two, because a link can change without appearing or
+ * disappearing: the four types beyond `related_to` were in the schema and
+ * validated from the start, and the UI could only ever write the default — so
+ * "this one is now an alternative to that one" is a change that the add/remove
+ * pair had no way to express, and a diff that dropped and re-added the link to
+ * express it would lose the row's own history.
+ */
+export function diffLinks(
+  current: ReadonlyMap<string, RelationshipType>,
+  next: ReadonlyMap<string, RelationshipType>,
+): LinkDiff {
   const added: string[] = [];
   const removed: string[] = [];
+  const retyped: string[] = [];
 
-  for (const id of next) if (!current.has(id)) added.push(id);
-  for (const id of current) if (!next.has(id)) removed.push(id);
+  for (const [id, type] of next) {
+    if (!current.has(id)) added.push(id);
+    else if (current.get(id) !== type) retyped.push(id);
+  }
+  for (const id of current.keys()) if (!next.has(id)) removed.push(id);
 
-  return { added, removed };
+  return { added, removed, retyped };
 }
 
 /** Every stored relationship joining two resources, in either direction. */
@@ -36,6 +66,40 @@ export function relationshipsBetween(
       (relationship.sourceId === a && relationship.targetId === b) ||
       (relationship.sourceId === b && relationship.targetId === a),
   );
+}
+
+/**
+ * What each of one resource's links says, by the id at the other end.
+ *
+ * Undirected like everything else here, so a link stored either way round is
+ * found. When a pair somehow has two rows, the one made last wins: it is the
+ * only tie-break that matches what the user did most recently.
+ */
+export function linkTypesFor(
+  relationships: MemoryRelationship[],
+  resourceId: string,
+): Map<string, RelationshipType> {
+  const types = new Map<string, RelationshipType>();
+  const madeAt = new Map<string, string>();
+
+  for (const relationship of relationships) {
+    if (relationship.sourceId === relationship.targetId) continue;
+
+    const other =
+      relationship.sourceId === resourceId
+        ? relationship.targetId
+        : relationship.targetId === resourceId
+          ? relationship.sourceId
+          : undefined;
+    if (!other) continue;
+
+    const seen = madeAt.get(other);
+    if (seen !== undefined && seen > relationship.createdAt) continue;
+    madeAt.set(other, relationship.createdAt);
+    types.set(other, relationship.type);
+  }
+
+  return types;
 }
 
 /** resource id → the ids it is linked to, in both directions. */

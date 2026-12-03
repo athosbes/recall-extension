@@ -3,7 +3,7 @@ import { repository } from "@/lib/memory";
 import { onMemoryChanged } from "@/lib/events";
 import { buildCorpus } from "@/lib/relatedness";
 import { buildLinkIndex } from "@/lib/links";
-import type { Collection, MemoryRelationship, MemoryResource } from "@/types/memory";
+import type { Collection, MemoryRelationship, MemoryResource, ViewHistoryRecord } from "@/types/memory";
 
 /**
  * Loads the library and keeps it in step with writes from any context — the
@@ -15,22 +15,27 @@ export function useMemoryLibrary() {
   const [relationships, setRelationships] = useState<MemoryRelationship[]>([]);
   /** Resource ids that have a screenshot stored. See hooks/useScreenshot.ts. */
   const [screenshotIds, setScreenshotIds] = useState<Set<string>>(new Set());
+  /** Newest first. Read by the library's "recently opened" row. */
+  const [viewHistory, setViewHistory] = useState<ViewHistoryRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>();
 
   const reload = useCallback(async () => {
     try {
-      const [nextResources, nextCollections, nextRelationships, nextScreenshotIds] = await Promise.all([
-        repository.listResources(),
-        repository.listCollections(),
-        repository.listRelationships(),
-        // Keys only, so knowing which cards have an image costs almost nothing.
-        repository.listScreenshotIds(),
-      ]);
+      const [nextResources, nextCollections, nextRelationships, nextScreenshotIds, nextHistory] =
+        await Promise.all([
+          repository.listResources(),
+          repository.listCollections(),
+          repository.listRelationships(),
+          // Keys only, so knowing which cards have an image costs almost nothing.
+          repository.listScreenshotIds(),
+          repository.listViewHistory(),
+        ]);
       setResources(nextResources);
       setCollections(nextCollections);
       setRelationships(nextRelationships);
       setScreenshotIds(new Set(nextScreenshotIds));
+      setViewHistory(nextHistory);
       setError(undefined);
     } catch (cause) {
       console.error("[Recall] Could not read your library:", cause);
@@ -57,6 +62,7 @@ export function useMemoryLibrary() {
     collections,
     relationships,
     screenshotIds,
+    viewHistory,
     corpus,
     confirmedLinks,
     loading,

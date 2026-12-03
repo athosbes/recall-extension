@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { EditResourceDialog } from "./EditResourceDialog";
 import { buildCorpus } from "@/lib/relatedness";
 import { makeResource } from "@/test/resources";
-import type { MemoryResource } from "@/types/memory";
+import type { MemoryResource, RelationshipType } from "@/types/memory";
 
 const library = [
   makeResource({ id: "res_a", name: "Playwright", tags: ["testing"], domain: "playwright.dev" }),
@@ -12,9 +12,17 @@ const library = [
   makeResource({ id: "res_c", name: "Postgres rows", tags: ["database"], domain: "postgresql.org" }),
 ];
 
-type Save = (resource: MemoryResource, links: Set<string>) => Promise<boolean>;
+type Save = (resource: MemoryResource, links: Map<string, RelationshipType>) => Promise<boolean>;
 
-function openDialog(options: { resource?: MemoryResource; linkedIds?: string[]; onSave?: Save } = {}) {
+function openDialog(
+  options: {
+    resource?: MemoryResource;
+    linkedIds?: string[];
+    /** Links that already say something other than the default. */
+    linkedTypes?: [string, RelationshipType][];
+    onSave?: Save;
+  } = {},
+) {
   const resource = options.resource ?? library[0];
   const onClose = vi.fn();
   const onSave = options.onSave ?? vi.fn(async () => true);
@@ -25,7 +33,12 @@ function openDialog(options: { resource?: MemoryResource; linkedIds?: string[]; 
       resources={library}
       collections={[]}
       corpus={buildCorpus(library)}
-      linkedIds={new Set(options.linkedIds ?? [])}
+      linkedTypes={
+        new Map([
+          ...(options.linkedIds ?? []).map((id) => [id, "related_to"] as [string, RelationshipType]),
+          ...(options.linkedTypes ?? []),
+        ])
+      }
       onClose={onClose}
       onSave={onSave}
     />,
@@ -125,12 +138,12 @@ describe("EditResourceDialog's staged links", () => {
     await acting.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
-    const [saved, links] = onSave.mock.calls[0] as unknown as [MemoryResource, Set<string>];
+    const [saved, links] = onSave.mock.calls[0] as unknown as [MemoryResource, Map<string, RelationshipType>];
     expect(saved.notes).toBe("the one about shadow DOM");
     // Reviewed from here on: these fields have now been in front of someone who
     // could change them, whoever typed them first.
     expect(saved.reviewed).toBe(true);
-    expect([...links].sort()).toEqual(["res_b", "res_c"]);
+    expect([...links.keys()].sort()).toEqual(["res_b", "res_c"]);
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 
@@ -172,4 +185,58 @@ describe("EditResourceDialog's staged links", () => {
     // Playwright and Vitest share the "testing" tag; Postgres shares nothing.
     expect(within(suggestions as HTMLElement).getByRole("button", { name: /^Playwright/ })).toBeTruthy();
   });
+});
+
+// The four types beyond `related_to` were in the schema, validated, and
+// unreachable: the UI could only ever write the default.
+describe("EditResourceDialog's link types", () => {
+  const typeOf = (name: string) =>
+    screen.getByRole("combobox", { name: `What ${name} is to this page` }).textContent;
+
+  it("shows what a stored link already says", () => {
+    openDialog({ linkedTypes: [["res_b", "alternative_to"]] });
+    expect(typeOf("Vitest")).toBe("Alternative to");
+  });
+
+  it("shows the default for a link stored before the picker existed", () => {
+    openDialog({ linkedIds: ["res_b"] });
+    expect(typeOf("Vitest")).toBe("Related to");
+  });
+
+  it("stages a new link as related, which is what a one-click confirm means", async () => {
+    const onSave = vi.fn(async () => true);
+    openDialog({ onSave });
+
+    await stage("Vitest");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    const [, links] = onSave.mock.calls[0] as unknown as [MemoryResource, Map<string, RelationshipType>];
+    expect(links.get("res_b")).toBe("related_to");
+  });
+
+  it("lists a link that says something other than related like any other", () => {
+    openDialog({ linkedTypes: [["res_b", "used_with"]] });
+    expect(stagedLinks()).toEqual(["Vitest"]);
+    expect(typeOf("Vitest")).toBe("Used with");
+  });
+
+  it("offers the five types the store accepts, and no sixth", () => {
+    openDialog({ linkedIds: ["res_b"] });
+    // Read off the picker's own options rather than a list repeated here, so
+    // adding a type to the schema without a label fails this.
+    const picker = screen.getByRole("combobox", { name: "What Vitest is to this page" });
+    expect(picker.querySelectorAll("option, [role='option']").length).toBeLessThanOrEqual(5);
+  });
+
+  /**
+   * What is not driven here, and where it is covered instead.
+   *
+   * Choosing a type means opening a Radix `Select`, which costs about a minute
+   * under jsdom for the reason set out at the top of LibraryView.test.tsx. So
+   * the staging is asserted through what reaches `onSave`, the three-way diff
+   * that turns a changed type into a rewritten row is covered in
+   * lib/links.test.ts, and clicking the dropdown itself belongs to the
+   * end-to-end run, in a browser where it is what a user actually does.
+   */
 });

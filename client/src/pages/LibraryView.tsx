@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
-import { FolderPlus, Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
+import { FolderPlus, History, Loader2, Plus, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,7 +7,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ResourceCard } from "@/components/ResourceCard";
 import { createId, repository, sortResources } from "@/lib/memory";
 import { deriveTopics, relatedTo, type Corpus } from "@/lib/relatedness";
-import type { Collection, MemoryResource, ResourceType, SortOrder } from "@/types/memory";
+import type { Collection, MemoryResource, ResourceType, SortOrder, ViewHistoryRecord } from "@/types/memory";
+import { recentlyOpened } from "@/lib/history";
+import { relativeTime } from "@/lib/capture";
 
 const PAGE_SIZE = 25;
 
@@ -36,6 +38,8 @@ interface LibraryViewProps {
   collections: Collection[];
   /** Resource ids with a screenshot; a card loads one only if it is in here. */
   screenshotIds: Set<string>;
+  /** Newest first, as the store returns it. Drawn as "recently opened". */
+  viewHistory: ViewHistoryRecord[];
   corpus: Corpus;
   /** resource id → ids you linked it to by hand. */
   confirmedLinks: Map<string, Set<string>>;
@@ -51,6 +55,7 @@ export function LibraryView({
   resources,
   collections,
   screenshotIds,
+  viewHistory,
   corpus,
   confirmedLinks,
   loading,
@@ -110,6 +115,8 @@ export function LibraryView({
 
   const page = filtered.slice(0, visible);
 
+  const recent = useMemo(() => recentlyOpened(viewHistory, resources), [viewHistory, resources]);
+
   // Only the cards actually on screen are correlated, so a long library does
   // not pay for neighbours nobody is looking at.
   const relatedByResource = useMemo(() => {
@@ -166,6 +173,35 @@ export function LibraryView({
           frozen at the moment you saved it.
         </p>
       </header>
+
+      {recent.length > 0 && (
+        <section aria-labelledby="recently-opened" className="mb-8">
+          <h2
+            id="recently-opened"
+            className="mb-3 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-[#7a8c7b]"
+          >
+            <History size={12} /> Recently opened
+          </h2>
+          <ul className="flex flex-wrap gap-2">
+            {recent.map(({ resource, query, viewedAt }) => (
+              <li key={resource.id}>
+                <button
+                  type="button"
+                  onClick={() => onOpen(resource)}
+                  className="group flex max-w-xs items-baseline gap-2 rounded-full border border-[#c9d3c3] bg-white px-3 py-1.5 text-left text-xs text-[#314239] hover:border-[#597c62]"
+                >
+                  <span className="truncate font-bold group-hover:text-[#597c62]">{resource.name}</span>
+                  <span className="shrink-0 text-[10px] text-[#7a8c7b]">
+                    {/* The words that found it, which is the part of this the
+                        history alone could tell you. */}
+                    {query ? `found by “${query}”` : relativeTime(viewedAt)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="mb-8 rounded-xl border border-[#c9d3c3] bg-white/40 p-4">
         <div className="mb-3 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-[#7a8c7b]">

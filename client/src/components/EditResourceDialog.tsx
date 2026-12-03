@@ -6,9 +6,11 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { TagInput } from "@/components/TagInput";
-import type { Collection, MemoryResource, ResourceType } from "@/types/memory";
+import type { Collection, MemoryResource, RelationshipType, ResourceType } from "@/types/memory";
 import { relatedTo, type Corpus } from "@/lib/relatedness";
+import { DEFAULT_LINK_TYPE, LINK_TYPE_LABELS } from "@/lib/links";
 import { domainOf } from "@/lib/url";
+import { CueField } from "@/components/CueField";
 import { Link2, Loader2, Search, X } from "lucide-react";
 
 const RESOURCE_TYPES: { value: ResourceType; label: string }[] = [
@@ -26,11 +28,11 @@ interface EditResourceDialogProps {
   resources: MemoryResource[];
   collections: Collection[];
   corpus: Corpus;
-  /** Ids this resource is already linked to. */
-  linkedIds: Set<string>;
+  /** What each of this resource's links says, by the id at the other end. */
+  linkedTypes: Map<string, RelationshipType>;
   onClose: () => void;
   /** Resolves false when the save was refused, so the edit is not thrown away. */
-  onSave: (resource: MemoryResource, linkedIds: Set<string>) => Promise<boolean>;
+  onSave: (resource: MemoryResource, links: Map<string, RelationshipType>) => Promise<boolean>;
 }
 
 /** Edits any field of a saved resource. Nothing was editable after capture before. */
@@ -39,19 +41,21 @@ export function EditResourceDialog({
   resources,
   collections,
   corpus,
-  linkedIds,
+  linkedTypes,
   onClose,
   onSave,
 }: EditResourceDialogProps) {
   const [draft, setDraft] = useState<MemoryResource | undefined>(resource);
   const [saving, setSaving] = useState(false);
   // Link changes are staged like every other field, so Cancel discards them.
-  const [links, setLinks] = useState<Set<string>>(linkedIds);
+  // A map rather than a set since F: what a link says is part of the link, and
+  // changing only that is an edit the picker has to be able to stage.
+  const [links, setLinks] = useState<Map<string, RelationshipType>>(linkedTypes);
   const [linkQuery, setLinkQuery] = useState("");
 
   useEffect(() => {
     setDraft(resource);
-    setLinks(new Set(linkedIds));
+    setLinks(new Map(linkedTypes));
     setLinkQuery("");
     // linkedIds is rebuilt on every render upstream; the resource identifies the edit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -60,7 +64,8 @@ export function EditResourceDialog({
   const byId = useMemo(() => new Map(resources.map((entry) => [entry.id, entry])), [resources]);
 
   const linked = useMemo(
-    () => [...links].map((id) => byId.get(id)).filter((entry): entry is MemoryResource => Boolean(entry)),
+    () =>
+      [...links.keys()].map((id) => byId.get(id)).filter((entry): entry is MemoryResource => Boolean(entry)),
     [links, byId],
   );
 
@@ -74,7 +79,7 @@ export function EditResourceDialog({
     const query = linkQuery.trim().toLowerCase();
 
     if (!query) {
-      return relatedTo(draft, resources, corpus, { limit: 6, confirmedIds: links })
+      return relatedTo(draft, resources, corpus, { limit: 6, confirmedIds: new Set(links.keys()) })
         .map((entry) => entry.resource)
         .filter((entry) => !links.has(entry.id));
     }
@@ -95,14 +100,18 @@ export function EditResourceDialog({
   const update = (patch: Partial<MemoryResource>) => setDraft({ ...draft, ...patch });
 
   const addLink = (id: string) => {
-    setLinks(new Set([...links, id]));
+    setLinks(new Map([...links, [id, DEFAULT_LINK_TYPE]]));
     setLinkQuery("");
   };
 
   const removeLink = (id: string) => {
-    const next = new Set(links);
+    const next = new Map(links);
     next.delete(id);
     setLinks(next);
+  };
+
+  const retypeLink = (id: string, type: RelationshipType) => {
+    setLinks(new Map([...links, [id, type]]));
   };
 
   const submit = async () => {
@@ -226,6 +235,15 @@ export function EditResourceDialog({
             />
           </div>
 
+          <CueField
+            key={draft.id}
+            id="edit-when-to-remember"
+            value={draft.whenToRemember}
+            onChange={(whenToRemember) => update({ whenToRemember })}
+            multiline
+            hint="One per line. Searched just under the title."
+          />
+
           <div className="space-y-2">
             <Label htmlFor="edit-link-search">Linked pages</Label>
 
@@ -240,6 +258,24 @@ export function EditResourceDialog({
                     <span className="min-w-0 flex-1 truncate" title={entry.name}>
                       {entry.name}
                     </span>
+                    <Select
+                      value={links.get(entry.id) ?? DEFAULT_LINK_TYPE}
+                      onValueChange={(value) => retypeLink(entry.id, value as RelationshipType)}
+                    >
+                      <SelectTrigger
+                        aria-label={`What ${entry.name} is to this page`}
+                        className="h-7 w-[9.5rem] shrink-0 border-[#c9d3c3] bg-white/60 text-[11px]"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Object.entries(LINK_TYPE_LABELS).map(([value, label]) => (
+                          <SelectItem key={value} value={value} className="text-xs">
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                     <button
                       type="button"
                       aria-label={`Unlink ${entry.name}`}

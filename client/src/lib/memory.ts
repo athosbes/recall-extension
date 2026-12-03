@@ -5,8 +5,6 @@ import type {
   MemorySnapshot,
   PortableResource,
   RelationshipType,
-  ResourceFeedback,
-  ResourceFilter,
   ResourceType,
   SortOrder,
   ViewHistoryRecord,
@@ -70,7 +68,6 @@ export interface MemoryRepository {
   /** Returns everything it removed, so an undo can put all of it back. */
   deleteResource(id: string): Promise<DeletedResource | undefined>;
   restoreResource(deleted: DeletedResource): Promise<void>;
-  queryResources(filter: ResourceFilter, sort: SortOrder): Promise<MemoryResource[]>;
 
   /** The ids that have one, so the views know which cards to load an image for. */
   listScreenshotIds(): Promise<string[]>;
@@ -345,15 +342,6 @@ function asScreenshot(value: unknown): string | undefined {
   return safeImageDataUrl(raw);
 }
 
-function asFeedback(value: unknown): ResourceFeedback {
-  const row = (value ?? {}) as Record<string, unknown>;
-  return {
-    useful: asCount(row.useful),
-    veryUseful: asCount(row.veryUseful),
-    notUseful: asCount(row.notUseful),
-  };
-}
-
 /**
  * Brings a record up to the current shape, treating every field as hostile.
  * Exported for tests.
@@ -449,7 +437,6 @@ export function migrateResource(
     embeddingInputHash: asOptionalString(row.embeddingInputHash),
     embeddingModel: asOptionalString(row.embeddingModel),
     embeddingUpdatedAt: asOptionalString(row.embeddingUpdatedAt),
-    feedback: asFeedback(row.feedback),
     createdAt,
     updatedAt: asTimestamp(row.updatedAt, createdAt),
     lastViewedAt: asOptionalString(row.lastViewedAt),
@@ -1021,34 +1008,6 @@ export class IndexedDbRepository implements MemoryRepository {
       if (row && vector) found.set(row.id, vector);
     }
     return found;
-  }
-
-  async queryResources(filter: ResourceFilter, sort: SortOrder): Promise<MemoryResource[]> {
-    const database = await this.database();
-    const transaction = database.transaction("resources", "readonly");
-    const store = transaction.objectStore("resources");
-
-    // Narrow with an index where one applies, so filtering a large library does
-    // not have to deserialize every record.
-    let rows: MemoryResource[];
-    if (filter.collectionId) {
-      rows = (await requestToPromise(
-        store.index("by_collection").getAll(filter.collectionId),
-      )) as MemoryResource[];
-    } else if (filter.tag) {
-      rows = (await requestToPromise(store.index("by_tags").getAll(filter.tag))) as MemoryResource[];
-    } else if (filter.type) {
-      rows = (await requestToPromise(store.index("by_type").getAll(filter.type))) as MemoryResource[];
-    } else {
-      rows = (await requestToPromise(store.getAll())) as MemoryResource[];
-    }
-
-    if (filter.type) rows = rows.filter((row) => row.type === filter.type);
-    if (filter.tag) rows = rows.filter((row) => row.tags.includes(filter.tag!));
-    if (filter.collectionId) rows = rows.filter((row) => row.collectionIds.includes(filter.collectionId!));
-    if (filter.domain) rows = rows.filter((row) => row.source.domain === filter.domain);
-
-    return sortResources(rows, sort);
   }
 
   // --- collections ----------------------------------------------------------

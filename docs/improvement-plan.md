@@ -254,10 +254,39 @@ turning it off leaves nothing scheduled.
 
 ## F. Decide the fields that promise nothing
 
-**Before G, because G sweeps whatever UI exists.**
+**Before G, because G sweeps whatever UI exists. Done** — four of the five are
+now read by something and the fifth is gone: `lib/history.ts` and the library's
+**Recently opened** row, `components/CueField.tsx` in both forms with
+`whenToRemember` weighted in `lib/retrieval.ts`, a type picker on every link
+row, `feedback` dropped, `queryResources` removed.
 
-Five things are carried, validated and exported, and read by nothing. Each one
-is a decision, not a cleanup:
+Three things the plan did not say:
+
+- **`feedback` was the one to drop, and the reason is that the signal already
+  exists.** The plan offered wiring it to a "this was the one" control.
+  `recordResourceView` has been writing a view count and the query that found
+  the page since the first version, and `searchMemory` reads neither — so a
+  thumbs-up control would have added a second, weaker, manual signal next to a
+  better automatic one that nothing uses yet. Whoever ranks on usage should
+  start from the history, not from a new control.
+- **Exposing `whenToRemember` is two changes, and the field is the smaller
+  one.** A box nothing searches is decoration, so the field only means
+  something once `lib/retrieval.ts` weights it — just under the title, exempt
+  from the length cap and from the unreviewed discount, because it is the one
+  piece of text in a record that no page can write.
+- **A parse that trims cannot be the source of what is on screen.** Spelling
+  the cue box as `value={formatCues(record.whenToRemember)}` sent every
+  keystroke out through the trim and back without the space just typed: "next
+  time" reached the store as "nexttime". `CueField` owns its text and hands the
+  record the parse, which is why it is a component rather than two inputs. A
+  test caught this, not a review.
+
+Typed links needed a third list in the diff. A link can change without
+appearing or disappearing, and add/remove had no way to say so — expressing it
+as a removal and an addition would have lost the row's id and the date the link
+was made, which is the only history a link has.
+
+The five, as the plan found them:
 
 - **`whenToRemember`** — the product's own idea, with no surface anywhere.
   Recommendation: expose it. One line in the capture form ("when would you want

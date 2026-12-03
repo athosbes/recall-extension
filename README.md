@@ -92,6 +92,9 @@ Then load `dist/recall-chromium-extension` as an unpacked extension.
 | Search from the address bar      | Type `rc`, then <kbd>Tab</kbd> or <kbd>Space</kbd>, then what you remember about the page                                            |
 | Import your bookmarks            | **Library & settings** → **Backup & data** → **Import browser bookmarks**                                                            |
 | Back up without remembering to   | **Library & settings** → **Backup & data** → **Export a backup every day**                                                           |
+| Say why you kept something       | **When would you want this back?** in the capture form, or in the edit dialog later                                                  |
+| Say what a link means            | Edit a page → **Linked pages** → the picker beside each one                                                                          |
+| Get back to what you just read   | The **Recently opened** row at the top of the library                                                                                |
 | Open the library                 | The **Library & settings** link at the bottom of the popup                                                                           |
 | Check if a page is saved         | The ✓ badge on the toolbar icon                                                                                                      |
 
@@ -154,6 +157,10 @@ off until you turn it on, and worth knowing before you do:
   off and tells you, rather than failing silently every day.
 
 ### What a capture records
+
+Everything below comes from the page itself. The one field that does not is **when
+would you want this back?** — the words you would search for in six months, which
+Recall weights just under the title and never discounts, because no page wrote it.
 
 The page's title, URL, `<meta>` description, declared keywords and top headings —
 and, when a page declares no description, its first substantial paragraph instead.
@@ -258,7 +265,6 @@ section.
   extension point; nothing is bundled, so the extension stays small. It should
   complement today's term-based correlation, not replace it: a model catches pages that
   share a subject without sharing words, while term overlap supplies the explanation.
-- Typed relationships beyond "related to" ("alternative to", "used with", "solves").
 - Optional end-to-end encrypted sync, for people who want their library on more than
   one machine.
 - Firefox support (the code is close; the manifest and packaging are not).

@@ -91,11 +91,31 @@ export function buildResourceDraft(tab: chrome.tabs.Tab, metadata: PageMetadata 
       selection: selection || undefined,
       savedAt: now,
     },
-    feedback: { useful: 0, veryUseful: 0, notUseful: 0 },
     createdAt: now,
     updatedAt: now,
     viewCount: 0,
   };
+}
+
+/**
+ * The cue field, between the array it is stored as and the text it is typed in.
+ *
+ * One cue per line, which is the only mapping that survives a round trip: a
+ * comma-separated box would turn "when I set up Postgres, properly" into two
+ * cues and never give it back. The capture form offers one line and the edit
+ * dialog a box, and both go through here so they cannot disagree about what a
+ * blank line means.
+ */
+export function parseCues(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => clampText(line.trim(), LIMITS.entry))
+    .filter(Boolean)
+    .slice(0, LIMITS.entries);
+}
+
+export function formatCues(cues: string[]): string {
+  return cues.join("\n");
 }
 
 /** "3 days ago" style label for a timestamp. */

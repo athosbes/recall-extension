@@ -193,7 +193,6 @@ export function planBookmarkImport(
         domain,
         savedAt: bookmark.createdAt,
       },
-      feedback: { useful: 0, veryUseful: 0, notUseful: 0 },
       // The day it was bookmarked, not the day it was imported: how long you
       // have kept something is information, and the library sorts on it.
       createdAt: bookmark.createdAt,

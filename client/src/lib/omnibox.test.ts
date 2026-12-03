@@ -22,7 +22,6 @@ function result(overrides: Partial<MemoryResource> = {}, matchedFields = ["name"
       domain: "playwright.dev",
       savedAt: now,
     },
-    feedback: { useful: 0, veryUseful: 0, notUseful: 0 },
     createdAt: now,
     updatedAt: now,
     ...overrides,

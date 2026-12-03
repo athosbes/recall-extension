@@ -194,7 +194,6 @@ function buildResource(target: CaptureTarget): MemoryResource {
       selection,
       savedAt: now,
     },
-    feedback: { useful: 0, veryUseful: 0, notUseful: 0 },
     createdAt: now,
     updatedAt: now,
     viewCount: 0,

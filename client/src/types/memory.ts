@@ -10,12 +10,6 @@ export interface CaptureContext {
   savedAt: string;
 }
 
-export interface ResourceFeedback {
-  useful: number;
-  veryUseful: number;
-  notUseful: number;
-}
-
 export interface MemoryResource {
   id: string;
   name: string;
@@ -25,6 +19,14 @@ export interface MemoryResource {
   /** Canonical form of `url`; the deduplication key. See lib/url.ts. */
   normalizedUrl: string;
   description: string;
+  /**
+   * Why you kept it, in your own words: "when I next set up a database".
+   *
+   * The one field in a record that is neither the page's text nor a label —
+   * it is the sentence you would have searched for, written down at the moment
+   * you still knew it. `lib/retrieval.ts` weights it just under the title and
+   * exempts it from the length cap, because nobody stuffs their own cue.
+   */
   whenToRemember: string[];
   concepts: string[];
   tags: string[];
@@ -57,7 +59,6 @@ export interface MemoryResource {
   embeddingInputHash?: string;
   embeddingModel?: string;
   embeddingUpdatedAt?: string;
-  feedback: ResourceFeedback;
   createdAt: string;
   updatedAt: string;
   lastViewedAt?: string;
@@ -134,13 +135,6 @@ export interface SearchResult {
   semanticScore: number;
   /** Which fields matched, shown to explain the ranking. */
   matchedFields: string[];
-}
-
-export interface ResourceFilter {
-  collectionId?: string;
-  tag?: string;
-  type?: ResourceType;
-  domain?: string;
 }
 
 export type SortOrder = "recent" | "oldest" | "title" | "most-viewed";

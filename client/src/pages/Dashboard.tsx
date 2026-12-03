@@ -5,8 +5,8 @@ import { Button } from "@/components/ui/button";
 import { EditResourceDialog } from "@/components/EditResourceDialog";
 import { useMemoryLibrary } from "@/hooks/useMemoryLibrary";
 import { createId, repository } from "@/lib/memory";
-import type { MemoryRelationship, MemoryResource } from "@/types/memory";
-import { diffLinks, relationshipsBetween } from "@/lib/links";
+import type { MemoryRelationship, MemoryResource, RelationshipType } from "@/types/memory";
+import { DEFAULT_LINK_TYPE, diffLinks, linkTypesFor, relationshipsBetween } from "@/lib/links";
 import { safeHttpUrl } from "@/lib/url";
 import { LibraryView } from "@/pages/LibraryView";
 import { SearchView } from "@/pages/SearchView";
@@ -20,6 +20,7 @@ export default function Dashboard() {
     collections,
     relationships,
     screenshotIds,
+    viewHistory,
     corpus,
     confirmedLinks,
     loading,
@@ -96,10 +97,12 @@ export default function Dashboard() {
    * so the card's one-click toggle and the edit dialog's picker cannot drift.
    */
   const setLinks = useCallback(
-    async (resource: MemoryResource, nextIds: Set<string>) => {
-      const current = confirmedLinks.get(resource.id) ?? new Set<string>();
-      const { added, removed } = diffLinks(current, nextIds);
-      if (!added.length && !removed.length) return { added: 0, removed: 0 };
+    async (resource: MemoryResource, next: Map<string, RelationshipType>) => {
+      const current = linkTypesFor(relationships, resource.id);
+      const { added, removed, retyped } = diffLinks(current, next);
+      if (!added.length && !removed.length && !retyped.length) {
+        return { added: 0, removed: 0, retyped: 0 };
+      }
 
       const now = new Date().toISOString();
       await Promise.all(
@@ -108,11 +111,22 @@ export default function Dashboard() {
             id: createId("rel"),
             sourceId: resource.id,
             targetId,
-            type: "related_to",
+            type: next.get(targetId) ?? DEFAULT_LINK_TYPE,
             createdAt: now,
           } satisfies MemoryRelationship),
         ),
       );
+
+      // Changing what a link says rewrites the row rather than replacing it, so
+      // the link keeps its id and the date it was made. Both directions, for
+      // the same reason removing has to look for both.
+      const retypedRows = retyped.flatMap((otherId) =>
+        relationshipsBetween(relationships, resource.id, otherId).map((relationship) => ({
+          ...relationship,
+          type: next.get(otherId) ?? DEFAULT_LINK_TYPE,
+        })),
+      );
+      await Promise.all(retypedRows.map((relationship) => repository.putRelationship(relationship)));
 
       // Links are undirected, so drop whichever direction was stored.
       const stale = removed.flatMap((otherId) => relationshipsBetween(relationships, resource.id, otherId));
@@ -120,9 +134,9 @@ export default function Dashboard() {
 
       // deleteRelationship does not broadcast, so pull the new state ourselves.
       await reload();
-      return { added: added.length, removed: removed.length };
+      return { added: added.length, removed: removed.length, retyped: retyped.length };
     },
-    [confirmedLinks, relationships, reload],
+    [relationships, reload],
   );
 
   /**
@@ -133,8 +147,10 @@ export default function Dashboard() {
   const toggleLink = useCallback(
     async (resource: MemoryResource, other: MemoryResource, linked: boolean) => {
       try {
-        const next = new Set(confirmedLinks.get(resource.id) ?? []);
-        if (linked) next.add(other.id);
+        // From the stored types, so confirming one suggestion does not quietly
+        // reset what every other link on this resource says.
+        const next = linkTypesFor(relationships, resource.id);
+        if (linked) next.set(other.id, DEFAULT_LINK_TYPE);
         else next.delete(other.id);
 
         await setLinks(resource, next);
@@ -143,7 +159,7 @@ export default function Dashboard() {
         toast.error("Could not change that link.");
       }
     },
-    [confirmedLinks, setLinks],
+    [relationships, setLinks],
   );
 
   /**
@@ -151,16 +167,19 @@ export default function Dashboard() {
    * Cancel discards both and one Save commits both.
    */
   const saveResource = useCallback(
-    async (resource: MemoryResource, linkedIds: Set<string>) => {
+    async (resource: MemoryResource, links: Map<string, RelationshipType>) => {
       if (resource.url && !safeHttpUrl(resource.url)) {
         toast.error("That URL is not an http or https address.");
         return false;
       }
       try {
         await repository.putResource(resource);
-        const { added, removed } = await setLinks(resource, linkedIds);
+        const { added, removed, retyped } = await setLinks(resource, links);
+        const retypedNote = retyped ? `, ${retyped} changed` : "";
         const linkNote =
-          added || removed ? ` · ${added} link${added === 1 ? "" : "s"} added, ${removed} removed` : "";
+          added || removed || retyped
+            ? ` · ${added} link${added === 1 ? "" : "s"} added, ${removed} removed${retypedNote}`
+            : "";
         toast.success(`Saved${linkNote}`);
         return true;
       } catch {
@@ -223,6 +242,7 @@ export default function Dashboard() {
             resources={resources}
             collections={collections}
             screenshotIds={screenshotIds}
+            viewHistory={viewHistory}
             corpus={corpus}
             confirmedLinks={confirmedLinks}
             onToggleLink={toggleLink}
@@ -256,7 +276,7 @@ export default function Dashboard() {
         resources={resources}
         collections={collections}
         corpus={corpus}
-        linkedIds={editing ? (confirmedLinks.get(editing.id) ?? new Set()) : new Set()}
+        linkedTypes={editing ? linkTypesFor(relationships, editing.id) : new Map()}
         onClose={() => setEditing(undefined)}
         onSave={saveResource}
       />

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { repository } from "@/lib/memory";
 import { buildResourceDraft, downloadJson, readPageMetadata, relativeTime } from "@/lib/capture";
+import { CueField } from "@/components/CueField";
 import { matchPendingScreenshot, PENDING_SCREENSHOT_KEY } from "@/lib/pending-screenshot";
 import { readConfirmBeforeSave } from "@/lib/settings";
 import { normalizeUrl, safeHttpUrl, safeImageDataUrl } from "@/lib/url";
@@ -280,7 +281,16 @@ export function Popup() {
     if (!draft) return;
     const metadata = tab ? await readPageMetadata(tab) : undefined;
     const fresh = buildResourceDraft(tab ?? ({} as chrome.tabs.Tab), metadata);
-    await persist({ ...fresh, notes: draft.notes, tags: draft.tags, reviewed: true }, "Saved as a new entry");
+    await persist(
+      {
+        ...fresh,
+        notes: draft.notes,
+        tags: draft.tags,
+        whenToRemember: draft.whenToRemember,
+        reviewed: true,
+      },
+      "Saved as a new entry",
+    );
   };
 
   const handleCaptureArea = async () => {
@@ -463,6 +473,14 @@ export function Popup() {
               )}
             </div>
           )}
+
+          <CueField
+            key={draft.id}
+            id="when-to-remember"
+            value={draft.whenToRemember}
+            onChange={(whenToRemember) => update({ whenToRemember })}
+            hint="The words you would search for in six months. Weighted just under the title."
+          />
 
           <div className="space-y-2">
             <Label htmlFor="notes">Notes</Label>

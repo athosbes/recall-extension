@@ -16,7 +16,6 @@ function makeResource(overrides: Partial<MemoryResource> & { id: string }): Memo
     collectionIds: [],
     notes: "",
     source: { title: "", url: "https://example.com", domain: "example.com", savedAt: now },
-    feedback: { useful: 0, veryUseful: 0, notUseful: 0 },
     createdAt: now,
     updatedAt: now,
     ...overrides,

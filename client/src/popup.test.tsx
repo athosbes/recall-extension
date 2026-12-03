@@ -172,6 +172,35 @@ describe("the popup on a page it has not seen", () => {
     expect(chrome.local.capturesSinceBackup).toBe(1);
   });
 
+  // The field the retrieval story rests on, and the first version of the form
+  // that asks for it. Stored as an array, typed as a line.
+  it("stores the cue the form asked for", async () => {
+    openPopup();
+    const acting = userEvent.setup();
+
+    await acting.type(
+      await screen.findByLabelText("When would you want this back?"),
+      "next time I set up a database",
+    );
+    await acting.click(screen.getByRole("button", { name: /Save to Recall/ }));
+
+    await waitFor(async () => {
+      const [saved] = await repository.listResources();
+      expect(saved?.whenToRemember).toEqual(["next time I set up a database"]);
+    });
+  });
+
+  it("stores no cue when the line is left empty, rather than an empty one", async () => {
+    openPopup();
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: /Save to Recall/ }));
+
+    await waitFor(async () => {
+      const [saved] = await repository.listResources();
+      expect(saved?.whenToRemember).toEqual([]);
+    });
+  });
+
   it("refuses to save without a name", async () => {
     openPopup();
     const acting = userEvent.setup();

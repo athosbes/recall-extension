@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildResourceDraft, type PageMetadata } from "./capture";
+import { buildResourceDraft, formatCues, parseCues, type PageMetadata } from "./capture";
 import { LIMITS } from "./memory";
 
 const tab = { id: 1, url: "https://example.com/article", title: "Tab title" } as chrome.tabs.Tab;
@@ -64,5 +64,47 @@ describe("buildResourceDraft", () => {
     expect(draft.name).toBe("Tab title");
     expect(draft.normalizedUrl).toBe("https://example.com/article");
     expect(draft.tags).toEqual(["example"]);
+  });
+});
+
+// The cue field was carried, validated and exported from the start, with no
+// surface anywhere. One line per cue is the only mapping that round-trips: a
+// comma-separated box would turn "when I set up Postgres, properly" into two
+// cues and never give it back.
+describe("the cue field, between its array and its text", () => {
+  it("reads one cue per line", () => {
+    expect(parseCues("next time I set up a database\nwhen Postgres is slow")).toEqual([
+      "next time I set up a database",
+      "when Postgres is slow",
+    ]);
+  });
+
+  it("keeps a comma inside a cue", () => {
+    expect(parseCues("when I set up Postgres, properly")).toEqual(["when I set up Postgres, properly"]);
+  });
+
+  it("round-trips whatever it produced", () => {
+    const cues = ["next time I set up a database", "when Postgres is slow"];
+    expect(parseCues(formatCues(cues))).toEqual(cues);
+  });
+
+  it("drops blank lines and surrounding space rather than storing them", () => {
+    expect(parseCues("  first  \n\n\n   \nsecond\n")).toEqual(["first", "second"]);
+  });
+
+  it("reads an empty box as no cues at all", () => {
+    expect(parseCues("")).toEqual([]);
+    expect(parseCues("   \n  ")).toEqual([]);
+    expect(formatCues([])).toBe("");
+  });
+
+  // The same caps the storage layer applies, applied before the storage layer
+  // sees them: a field that is silently cut on save is a field that lies about
+  // what you typed.
+  it("holds to the stored limits", () => {
+    expect(parseCues("x".repeat(LIMITS.entry + 50))[0]).toHaveLength(LIMITS.entry);
+
+    const many = Array.from({ length: LIMITS.entries + 10 }, (_, index) => `cue ${index}`);
+    expect(parseCues(many.join("\n"))).toHaveLength(LIMITS.entries);
   });
 });

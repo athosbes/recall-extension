@@ -29,7 +29,6 @@ function makeResource(overrides: Partial<MemoryResource> = {}): MemoryResource {
       domain: "playwright.dev",
       savedAt: now,
     },
-    feedback: { useful: 0, veryUseful: 0, notUseful: 0 },
     createdAt: now,
     updatedAt: now,
     viewCount: 0,
@@ -445,50 +444,6 @@ describe("embeddings", () => {
   });
 });
 
-describe("queryResources", () => {
-  it("filters by collection, tag and type through the indexes", async () => {
-    const repository = new IndexedDbRepository();
-    const collection = { id: "col_1", name: "Testing", order: 0, createdAt: new Date().toISOString() };
-    await repository.putCollection(collection);
-
-    await repository.putResource(makeResource({ name: "Playwright", collectionIds: ["col_1"] }));
-    await repository.putResource(
-      makeResource({
-        name: "Drizzle",
-        type: "documentation",
-        tags: ["database"],
-        url: "https://orm.drizzle.team",
-        normalizedUrl: "https://orm.drizzle.team/",
-        source: {
-          title: "Drizzle",
-          url: "https://orm.drizzle.team",
-          domain: "orm.drizzle.team",
-          savedAt: new Date().toISOString(),
-        },
-      }),
-    );
-
-    await expect(repository.queryResources({ collectionId: "col_1" }, "recent")).resolves.toHaveLength(1);
-    await expect(repository.queryResources({ tag: "database" }, "recent")).resolves.toHaveLength(1);
-    await expect(repository.queryResources({ type: "documentation" }, "recent")).resolves.toHaveLength(1);
-    await expect(repository.queryResources({ domain: "orm.drizzle.team" }, "recent")).resolves.toHaveLength(
-      1,
-    );
-    await expect(repository.queryResources({}, "recent")).resolves.toHaveLength(2);
-  });
-
-  it("applies several filters together", async () => {
-    const repository = new IndexedDbRepository();
-    await repository.putResource(makeResource({ tags: ["testing"], type: "tool" }));
-    await expect(repository.queryResources({ tag: "testing", type: "tool" }, "recent")).resolves.toHaveLength(
-      1,
-    );
-    await expect(repository.queryResources({ tag: "testing", type: "note" }, "recent")).resolves.toHaveLength(
-      0,
-    );
-  });
-});
-
 describe("collections", () => {
   it("detaches a deleted collection from its members instead of losing them", async () => {
     const repository = new IndexedDbRepository();
@@ -616,6 +571,38 @@ describe("backup", () => {
     expect(all).toHaveLength(1);
   });
 
+  // Whatever F removed stays readable: a backup written before it still holds
+  // the fields, and the only acceptable answer to them is to read the record
+  // and drop what no longer exists.
+  it("still imports a backup written while the removed fields existed", async () => {
+    const repository = new IndexedDbRepository();
+    const { added, rejected } = await repository.importSnapshot({
+      format: "recall.backup",
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      resources: [
+        {
+          id: "res_old",
+          name: "Saved before F",
+          url: "https://example.com/old",
+          createdAt: new Date().toISOString(),
+          feedback: { useful: 3, veryUseful: 1, notUseful: 0 },
+          whenToRemember: ["next time the index is slow"],
+        },
+      ],
+      collections: [],
+      relationships: [],
+      viewHistory: [],
+    });
+
+    expect({ added, rejected }).toEqual({ added: 1, rejected: 0 });
+    const [row] = await repository.listResources();
+    expect(row.name).toBe("Saved before F");
+    expect("feedback" in row).toBe(false);
+    // And the field that was kept is still the field that was kept.
+    expect(row.whenToRemember).toEqual(["next time the index is slow"]);
+  });
+
   it("rejects a file that is not a backup", async () => {
     const repository = new IndexedDbRepository();
     await expect(repository.importSnapshot({ hello: "world" })).rejects.toThrow(/does not look like/i);
@@ -671,7 +658,10 @@ describe("migrateResource", () => {
     expect(row.concepts).toEqual([]);
     expect(row.collectionIds).toEqual([]);
     expect(row.viewCount).toBe(0);
-    expect(row.feedback).toEqual({ useful: 0, veryUseful: 0, notUseful: 0 });
+    // `feedback` was carried, validated and read by nothing, so it is gone from
+    // the shape. A row that still has it is read, not refused: the field is
+    // dropped rather than migrated, and nothing else about the record changes.
+    expect("feedback" in row).toBe(false);
     // The vector is not the row's business any more; only its metadata is.
     expect(row.embeddingKind).toBeUndefined();
   });

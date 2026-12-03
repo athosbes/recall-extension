@@ -28,7 +28,6 @@ function existing(overrides: Partial<MemoryResource>): MemoryResource {
     collectionIds: [],
     notes: "",
     source: { title: "", url: "https://example.com/a", domain: "example.com", savedAt: now },
-    feedback: { useful: 0, veryUseful: 0, notUseful: 0 },
     createdAt: now,
     updatedAt: now,
     ...overrides,

@@ -44,7 +44,6 @@ export function makeResource(options: ResourceOptions = {}): MemoryResource {
     notes: options.notes ?? "",
     reviewed: options.reviewed ?? true,
     source: { title: name, url, domain, savedAt: saved },
-    feedback: { useful: 0, veryUseful: 0, notUseful: 0 },
     createdAt: saved,
     updatedAt: saved,
     viewCount: options.viewCount ?? 0,

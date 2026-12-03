@@ -19,11 +19,15 @@ import userEvent from "@testing-library/user-event";
 import { LibraryView } from "./LibraryView";
 import { buildCorpus } from "@/lib/relatedness";
 import { makeResource } from "@/test/resources";
-import type { Collection, MemoryResource } from "@/types/memory";
+import type { Collection, MemoryResource, ViewHistoryRecord } from "@/types/memory";
 
 const PAGE_SIZE = 25;
 
-function show(resources: MemoryResource[], collections: Collection[] = []) {
+function show(
+  resources: MemoryResource[],
+  collections: Collection[] = [],
+  viewHistory: ViewHistoryRecord[] = [],
+) {
   const handlers = {
     onOpen: vi.fn(),
     onEdit: vi.fn(),
@@ -38,6 +42,7 @@ function show(resources: MemoryResource[], collections: Collection[] = []) {
       corpus={buildCorpus(resources)}
       confirmedLinks={new Map()}
       screenshotIds={new Set()}
+      viewHistory={viewHistory}
       loading={false}
       {...handlers}
     />,
@@ -233,6 +238,7 @@ describe("LibraryView, with nothing to show", () => {
         corpus={buildCorpus([])}
         confirmedLinks={new Map()}
         screenshotIds={new Set()}
+        viewHistory={[]}
         loading
         onOpen={vi.fn()}
         onEdit={vi.fn()}
@@ -249,5 +255,84 @@ describe("LibraryView, with nothing to show", () => {
     show([makeResource({ id: "a", name: "Playwright" })]);
 
     expect(screen.getByText("No collections yet. Create one to group related pages.")).toBeTruthy();
+  });
+});
+
+// The view history has been written on every open since the first version and
+// shown nowhere. What it can say that the library cannot: the words that found
+// the page.
+describe("LibraryView's recently opened row", () => {
+  function opened(resourceId: string, query: string, minutesAgo = 1): ViewHistoryRecord {
+    return {
+      id: `view_${resourceId}_${minutesAgo}`,
+      resourceId,
+      resourceName: resourceId,
+      resourceType: "page",
+      query,
+      viewedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+    };
+  }
+
+  const recent = () => {
+    const section = screen.queryByRole("region", { name: "Recently opened" });
+    return section
+      ? within(section)
+          .getAllByRole("button")
+          .map((button) => button.textContent)
+      : [];
+  };
+
+  it("is absent until something has been opened", () => {
+    show([makeResource({ id: "res_a", name: "Playwright" })]);
+    expect(screen.queryByText("Recently opened")).toBeNull();
+  });
+
+  it("shows the words that found the page", () => {
+    show([makeResource({ id: "res_a", name: "Playwright" })], [], [opened("res_a", "browser testing")]);
+    expect(recent()).toEqual(["Playwrightfound by “browser testing”"]);
+  });
+
+  it("names one page once, however many times it was opened", () => {
+    show(
+      [makeResource({ id: "res_a", name: "Playwright" }), makeResource({ id: "res_b", name: "Vitest" })],
+      [],
+      [opened("res_a", "latest", 1), opened("res_a", "first", 9), opened("res_b", "", 5)],
+    );
+
+    const rows = recent();
+    expect(rows).toHaveLength(2);
+    // The newest open wins, so the query shown is the one that found it last.
+    expect(rows[0]).toContain("found by “latest”");
+    expect(rows[0]).not.toContain("first");
+  });
+
+  // Deleting a page does not delete the history rows that mention it, and a row
+  // offering to open something that is gone is worse than a shorter list.
+  it("leaves out a page that is no longer in the library", () => {
+    show(
+      [makeResource({ id: "res_a", name: "Playwright" })],
+      [],
+      [opened("res_gone", "deleted", 1), opened("res_a", "still here", 2)],
+    );
+
+    expect(recent()).toEqual(["Playwrightfound by “still here”"]);
+  });
+
+  it("opens the page it names", async () => {
+    const handlers = show(
+      [makeResource({ id: "res_a", name: "Playwright" })],
+      [],
+      [opened("res_a", "browser testing")],
+    );
+
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Playwright/ }));
+
+    expect(handlers.onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "res_a" }));
+  });
+
+  it("falls back to when it was opened for a page reached without a search", () => {
+    show([makeResource({ id: "res_a", name: "Playwright" })], [], [opened("res_a", "")]);
+    expect(recent()[0]).toContain("Playwright");
+    expect(recent()[0]).not.toContain("found by");
   });
 });
