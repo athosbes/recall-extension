@@ -10,6 +10,17 @@
   if (window.__recallContentScriptLoaded) return;
   window.__recallContentScriptLoaded = true;
 
+  /**
+   * A string from the extension's catalogue, in the browser's language.
+   *
+   * `chrome.i18n` is available to a content script, but `lib/i18n.ts` is not —
+   * this file is injected as a classic script with no bundling step, which is
+   * the whole reason it is plain JavaScript. The key itself is the fallback:
+   * `getMessage` answers with an empty string for a key the loaded locale does
+   * not have, and an empty string renders as nothing at all.
+   */
+  const message = (key) => chrome.i18n?.getMessage(key) || key;
+
   chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     switch (request?.type) {
       case "RECALL_PING":
@@ -168,7 +179,7 @@
 
   function startSelection(respond) {
     if (host) {
-      respond({ success: false, error: "A selection is already in progress" });
+      respond({ success: false, error: message("errorSelectionInProgress") });
       return;
     }
 
@@ -193,7 +204,7 @@
     overlay.appendChild(box);
 
     const hint = document.createElement("div");
-    hint.textContent = "Drag to select an area. Press Esc to cancel.";
+    hint.textContent = message("selectionHint");
     hint.style.cssText =
       "position:absolute;top:20px;left:50%;transform:translateX(-50%);background:#314239;color:#fff;" +
       "padding:8px 16px;border-radius:20px;font:12px system-ui,sans-serif;box-shadow:0 4px 12px rgba(0,0,0,0.2);";
@@ -247,7 +258,7 @@
       cleanup();
 
       if (area.width > 5 && area.height > 5) finish({ success: true, area });
-      else finish({ success: false, error: "Selected area was too small" });
+      else finish({ success: false, error: message("errorAreaTooSmall") });
     };
 
     const onMouseDown = (event) => {
@@ -266,7 +277,7 @@
     };
 
     const onKeyDown = (event) => {
-      if (event.key === "Escape") finish({ success: false, error: "Cancelled" });
+      if (event.key === "Escape") finish({ success: false, error: message("errorCancelled") });
     };
 
     function cleanup() {

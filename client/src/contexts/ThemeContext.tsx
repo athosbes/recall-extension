@@ -1,56 +1,76 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+// The scheme as React sees it: what was picked, what it resolves to, and how
+// to change it.
+//
+// The decision itself lives in `lib/theme.ts`, which runs at module scope in
+// both entry points so the class is on <html> before the first paint. This file
+// is only the part a component needs: the current value, and a setter.
+//
+// What was here before was a switch with nothing behind it — `switchable` was
+// false, so `toggleTheme` was undefined, and every colour in the app was a hex
+// literal anyway. The only honest statement about dark mode was that it did not
+// exist. It exists now because the palette moved into tokens (see index.css).
 
-type Theme = "light" | "dark";
+import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import {
+  applyTheme,
+  readThemeChoice,
+  resolveTheme,
+  systemPrefersDark,
+  writeThemeChoice,
+  type ResolvedTheme,
+  type ThemeChoice,
+} from "@/lib/theme";
 
-interface ThemeContextType {
-  theme: Theme;
-  toggleTheme?: () => void;
-  switchable: boolean;
+interface ThemeContextValue {
+  /** What the user picked, "system" included. */
+  choice: ThemeChoice;
+  /** What that means right now, with the browser's preference resolved. */
+  theme: ResolvedTheme;
+  setChoice: (choice: ThemeChoice) => void;
 }
 
-const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
+const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
-interface ThemeProviderProps {
-  children: React.ReactNode;
-  defaultTheme?: Theme;
-  switchable?: boolean;
-}
+export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const [choice, setChoiceState] = useState<ThemeChoice>(readThemeChoice);
+  const [prefersDark, setPrefersDark] = useState(systemPrefersDark);
 
-export function ThemeProvider({ children, defaultTheme = "light", switchable = false }: ThemeProviderProps) {
-  const [theme, setTheme] = useState<Theme>(() => {
-    if (switchable) {
-      const stored = localStorage.getItem("theme");
-      return (stored as Theme) || defaultTheme;
-    }
-    return defaultTheme;
-  });
+  // Follow the browser while the choice is "system", including a change made
+  // with the page already open — which is what happens on a machine that
+  // switches scheme at sunset with the dashboard left in a tab.
+  useEffect(() => {
+    const query = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!query) return;
+
+    const update = (event: MediaQueryListEvent) => setPrefersDark(event.matches);
+    setPrefersDark(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  const theme = resolveTheme(choice, prefersDark);
 
   useEffect(() => {
-    const root = document.documentElement;
-    if (theme === "dark") {
-      root.classList.add("dark");
-    } else {
-      root.classList.remove("dark");
-    }
+    applyTheme(theme, document.documentElement);
+  }, [theme]);
 
-    if (switchable) {
-      localStorage.setItem("theme", theme);
-    }
-  }, [theme, switchable]);
+  const value = useMemo(
+    () => ({
+      choice,
+      theme,
+      setChoice: (next: ThemeChoice) => {
+        setChoiceState(next);
+        writeThemeChoice(next);
+      },
+    }),
+    [choice, theme],
+  );
 
-  const toggleTheme = switchable
-    ? () => {
-        setTheme((prev) => (prev === "light" ? "dark" : "light"));
-      }
-    : undefined;
-
-  return <ThemeContext.Provider value={{ theme, toggleTheme, switchable }}>{children}</ThemeContext.Provider>;
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
 
 export function useTheme() {
   const context = useContext(ThemeContext);
-  if (!context) {
-    throw new Error("useTheme must be used within ThemeProvider");
-  }
+  if (!context) throw new Error("useTheme must be used within ThemeProvider");
   return context;
 }

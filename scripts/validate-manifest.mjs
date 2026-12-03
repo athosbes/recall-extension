@@ -120,15 +120,58 @@ if (manifest.background?.service_worker) {
   await checkReferences(manifest.background.service_worker, MODULE_IMPORTS);
 }
 
+// "_locales" and "_metadata" are the two underscore names Chrome defines
+// rather than rejects: the first is where it looks for the message catalogues,
+// the second is what it writes into an installed extension. Everything else
+// beginning with "_" makes the load fail, including inside those folders.
+const ALLOWED_RESERVED = new Set(["_locales", "_metadata"]);
+
 async function walk(directory, prefix = "") {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.name.startsWith("_")) {
+    if (entry.name.startsWith("_") && !(prefix === "" && ALLOWED_RESERVED.has(entry.name))) {
       problems.push(`"${prefix}${entry.name}" uses a Chrome-reserved name.`);
     }
     if (entry.isDirectory()) await walk(path.join(directory, entry.name), `${prefix}${entry.name}/`);
   }
 }
 await walk(target);
+
+// A name or description given as "__MSG_key__" is read out of the catalogue of
+// `default_locale`, and a key that is not there makes Chrome refuse the whole
+// extension with its usual silence. The catalogue is also the one file the
+// build does not generate, so it is worth checking it is there and complete.
+const MESSAGE_REFERENCE = /^__MSG_(\w+)__$/;
+const localised = [
+  ["name", manifest.name],
+  ["description", manifest.description],
+  ["action.default_title", manifest.action?.default_title],
+  ["commands._execute_action.description", manifest.commands?._execute_action?.description],
+].filter(([, value]) => MESSAGE_REFERENCE.test(String(value ?? "")));
+
+if (localised.length && !manifest.default_locale) {
+  problems.push("default_locale is required once a manifest field is written as __MSG_key__.");
+}
+
+if (manifest.default_locale) {
+  const catalogue = path.join("_locales", manifest.default_locale, "messages.json");
+  await checkFile(catalogue, `default_locale "${manifest.default_locale}"`);
+
+  let messages;
+  try {
+    messages = JSON.parse(await readFile(path.join(target, catalogue), "utf8"));
+  } catch {
+    messages = undefined; // the missing-file check above already reported this
+  }
+
+  if (messages) {
+    for (const [field, value] of localised) {
+      const key = MESSAGE_REFERENCE.exec(String(value))[1];
+      if (!messages[key]?.message) {
+        problems.push(`${field} refers to message "${key}", which ${catalogue} does not define.`);
+      }
+    }
+  }
+}
 
 if (problems.length) {
   console.error("Manifest validation failed:");

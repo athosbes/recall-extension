@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "Recall",
+  "name": "__MSG_extensionName__",
+  "default_locale": "en",
   "version": "1.0.0",
-  "description": "Local-first bookmarking: capture a page with its context, then find it again by describing it.",
+  "description": "__MSG_extensionDescription__",
   "permissions": ["activeTab", "scripting", "storage", "contextMenus", "alarms", "notifications"],
   "optional_permissions": ["bookmarks", "downloads"],
   "content_security_policy": {
@@ -14,7 +15,7 @@
         "default": "Ctrl+Shift+S",
         "mac": "Command+Shift+S"
       },
-      "description": "Capture the current page to Recall"
+      "description": "__MSG_commandCapture__"
     }
   },
   "omnibox": {
@@ -22,7 +23,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Capture to Recall",
+    "default_title": "__MSG_actionTitle__",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { EditResourceDialog } from "@/components/EditResourceDialog";
 import { useMemoryLibrary } from "@/hooks/useMemoryLibrary";
 import { createId, repository } from "@/lib/memory";
+import { t } from "@/lib/i18n";
 import type { MemoryRelationship, MemoryResource, RelationshipType } from "@/types/memory";
 import { DEFAULT_LINK_TYPE, diffLinks, linkTypesFor, relationshipsBetween } from "@/lib/links";
 import { safeHttpUrl } from "@/lib/url";
@@ -59,7 +60,7 @@ export default function Dashboard() {
     // Chrome would hand them to.
     const target = resource.url ? safeHttpUrl(resource.url) : undefined;
     if (resource.url && !target) {
-      toast.error("That entry does not point at a web address. Edit it to fix the link.");
+      toast.error(t("toastNotAWebAddress"));
       return;
     }
 
@@ -77,17 +78,17 @@ export default function Dashboard() {
       // back: the row the view handed us carries neither the screenshot nor the
       // links that went with it, and re-saving it was quietly dropping both.
       const deleted = await repository.deleteResource(resource.id);
-      toast.success(`Removed “${resource.name}”`, {
+      toast.success(t("toastRemoved", resource.name), {
         action: {
-          label: "Undo",
+          label: t("toastUndo"),
           onClick: () => {
             if (!deleted) return;
-            void repository.restoreResource(deleted).catch(() => toast.error("Could not restore it."));
+            void repository.restoreResource(deleted).catch(() => toast.error(t("toastCouldNotRestore")));
           },
         },
       });
     } catch {
-      toast.error("Could not remove that resource.");
+      toast.error(t("toastCouldNotRemove"));
     }
   }, []);
 
@@ -154,9 +155,9 @@ export default function Dashboard() {
         else next.delete(other.id);
 
         await setLinks(resource, next);
-        toast.success(linked ? `Linked to “${other.name}”` : "Link removed");
+        toast.success(linked ? t("toastLinked", other.name) : t("toastLinkRemoved"));
       } catch {
-        toast.error("Could not change that link.");
+        toast.error(t("toastCouldNotLink"));
       }
     },
     [relationships, setLinks],
@@ -169,21 +170,18 @@ export default function Dashboard() {
   const saveResource = useCallback(
     async (resource: MemoryResource, links: Map<string, RelationshipType>) => {
       if (resource.url && !safeHttpUrl(resource.url)) {
-        toast.error("That URL is not an http or https address.");
+        toast.error(t("toastBadUrl"));
         return false;
       }
       try {
         await repository.putResource(resource);
         const { added, removed, retyped } = await setLinks(resource, links);
-        const retypedNote = retyped ? `, ${retyped} changed` : "";
-        const linkNote =
-          added || removed || retyped
-            ? ` · ${added} link${added === 1 ? "" : "s"} added, ${removed} removed${retypedNote}`
-            : "";
-        toast.success(`Saved${linkNote}`);
+        const changed = added || removed || retyped;
+        const retypedNote = retyped ? t("toastRetypedNote", retyped) : "";
+        toast.success(changed ? t("toastSavedWithLinks", added, removed, retypedNote) : t("toastSaved"));
         return true;
       } catch {
-        toast.error("Could not save your changes.");
+        toast.error(t("toastCouldNotSave"));
         return false;
       }
     },
@@ -193,16 +191,16 @@ export default function Dashboard() {
   const navigation = useMemo(
     () =>
       [
-        { id: "library" as const, label: "Library", icon: Library },
-        { id: "search" as const, label: "Search", icon: Search },
-        { id: "settings" as const, label: "Backup & data", icon: SettingsIcon },
+        { id: "library" as const, label: t("navLibrary"), icon: Library },
+        { id: "search" as const, label: t("navSearch"), icon: Search },
+        { id: "settings" as const, label: t("navSettings"), icon: SettingsIcon },
       ].map((entry) => ({ ...entry })),
     [],
   );
 
   return (
-    <div className="flex min-h-screen bg-[#FBF8F1] font-sans text-[#314239]">
-      <aside className="flex w-64 shrink-0 flex-col gap-8 border-r border-[#c9d3c3] p-6">
+    <div className="flex min-h-screen bg-paper font-sans text-ink">
+      <aside className="flex w-64 shrink-0 flex-col gap-8 border-r border-line p-6">
         <div className="flex items-center gap-2">
           <img src="icons/icon-32.png" alt="" className="h-8 w-8 rounded" />
           <span className="font-serif text-xl font-bold">Recall</span>
@@ -213,9 +211,7 @@ export default function Dashboard() {
             <Button
               key={id}
               variant="ghost"
-              className={`justify-start gap-3 ${
-                tab === id ? "bg-[#ecf3e9] text-[#597c62]" : "text-[#7a8c7b]"
-              }`}
+              className={`justify-start gap-3 ${tab === id ? "bg-wash text-moss-ink" : "text-ink-faint"}`}
               onClick={() => setTab(id)}
             >
               <Icon size={18} /> {label}
@@ -223,18 +219,20 @@ export default function Dashboard() {
           ))}
         </nav>
 
-        <div className="mt-auto text-[10px] uppercase tracking-widest text-[#7a8c7b]">
-          {resources.length} saved · {collections.length} collection{collections.length === 1 ? "" : "s"}
+        <div className="mt-auto text-[10px] uppercase tracking-widest text-ink-faint">
+          {collections.length === 1
+            ? t("sidebarCountOne", resources.length)
+            : t("sidebarCountMany", resources.length, collections.length)}
         </div>
       </aside>
 
       <main className="max-w-5xl flex-1 overflow-y-auto p-12">
         {error ? (
-          <div className="rounded-xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
-            <p className="mb-2 font-bold">Recall could not open your library.</p>
+          <div className="rounded-xl border border-alert/40 bg-alert-wash p-6 text-sm text-alert-ink">
+            <p className="mb-2 font-bold">{t("dashboardLoadFailed")}</p>
             <p className="mb-4">{error}</p>
             <Button variant="outline" onClick={() => void reload()}>
-              Try again
+              {t("dashboardTryAgain")}
             </Button>
           </div>
         ) : tab === "library" ? (

@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Bookmark, CalendarClock, Download, Loader2, ShieldCheck, Upload } from "lucide-react";
+import {
+  AlertTriangle,
+  Bookmark,
+  CalendarClock,
+  Download,
+  Loader2,
+  Palette,
+  ShieldCheck,
+  Upload,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -16,6 +25,9 @@ import {
   writeConfirmBeforeSave,
 } from "@/lib/settings";
 import { BACKUP_FOLDER, BACKUP_KEEP } from "@/lib/backup";
+import { plural, t, type MessageKey } from "@/lib/i18n";
+import { useTheme } from "@/contexts/ThemeContext";
+import { THEME_CHOICES, type ThemeChoice } from "@/lib/theme";
 import type { MemoryResource } from "@/types/memory";
 
 interface SettingsViewProps {
@@ -64,9 +76,9 @@ export function SettingsView({ resources }: SettingsViewProps) {
       }
       setLastBackup(Date.now());
       setCapturesSinceBackup(0);
-      toast.success(`Exported ${snapshot.resources.length} resources`);
+      toast.success(t("settingsExported", snapshot.resources.length));
     } catch {
-      toast.error("Backup failed.");
+      toast.error(t("settingsBackupFailed"));
     }
   };
 
@@ -79,14 +91,14 @@ export function SettingsView({ resources }: SettingsViewProps) {
       // count that does not add up is the only clue the user gets that the file
       // contained something this version will not store, and silence there is
       // what makes a tampered backup look like a clean restore.
-      const skipped = rejected ? ` ${rejected} entr${rejected === 1 ? "y was" : "ies were"} skipped.` : "";
+      const skipped = rejected ? ` ${plural(rejected, "settingsSkippedOne", "settingsSkippedMany")}` : "";
       toast.success(
         added || merged
-          ? `Restored — ${added} added, ${merged} updated.${skipped}`
-          : `Nothing new to restore; your library is already up to date.${skipped}`,
+          ? t("settingsRestored", added, merged, skipped)
+          : t("settingsNothingToRestore", skipped),
       );
     } catch (cause) {
-      toast.error(cause instanceof Error ? cause.message : "Could not read that backup.");
+      toast.error(cause instanceof Error ? cause.message : t("settingsUnreadableBackup"));
     } finally {
       event.target.value = "";
     }
@@ -103,7 +115,7 @@ export function SettingsView({ resources }: SettingsViewProps) {
    */
   const previewBookmarks = async () => {
     if (typeof chrome === "undefined" || !chrome.permissions?.request) {
-      toast.error("Open Recall from its toolbar icon to import bookmarks.");
+      toast.error(t("settingsOpenFromToolbarBookmarks"));
       return;
     }
 
@@ -114,7 +126,7 @@ export function SettingsView({ resources }: SettingsViewProps) {
       console.error("[Recall] Bookmark permission request failed:", cause);
     }
     if (!granted) {
-      toast.info("Recall cannot read your bookmarks without that permission.");
+      toast.info(t("settingsNoBookmarkPermission"));
       return;
     }
 
@@ -128,15 +140,15 @@ export function SettingsView({ resources }: SettingsViewProps) {
       const plan = planBookmarkImport(collectBookmarks(tree), { existing, collections });
 
       if (plan.resources.length === 0) {
-        const already = plan.duplicates ? ` All ${plan.duplicates} are already in your library.` : "";
-        toast.info(`Nothing new to import.${already}`);
+        const already = plan.duplicates ? t("settingsAlreadyInLibrary", plan.duplicates) : "";
+        toast.info(t("settingsNothingToImport", already));
         await releaseBookmarkPermission();
         return;
       }
       setBookmarkPlan(plan);
     } catch (cause) {
       console.error("[Recall] Could not read the bookmarks:", cause);
-      toast.error("Could not read your bookmarks.");
+      toast.error(t("settingsBookmarksUnreadable"));
     } finally {
       setImporting(false);
     }
@@ -168,14 +180,14 @@ export function SettingsView({ resources }: SettingsViewProps) {
       });
       const shelves = bookmarkPlan.collections.length;
       toast.success(
-        `Imported ${bookmarkPlan.resources.length} bookmark${bookmarkPlan.resources.length === 1 ? "" : "s"}` +
-          (shelves ? ` into ${shelves} new collection${shelves === 1 ? "" : "s"}.` : "."),
+        plural(bookmarkPlan.resources.length, "settingsImportedOne", "settingsImportedMany") +
+          (shelves ? plural(shelves, "settingsImportedIntoOne", "settingsImportedIntoMany") : "."),
       );
       setBookmarkPlan(undefined);
       await releaseBookmarkPermission();
     } catch (cause) {
       console.error("[Recall] Bookmark import failed:", cause);
-      toast.error("The import failed. Your library was not changed.");
+      toast.error(t("settingsImportFailed"));
     } finally {
       setImporting(false);
     }
@@ -184,40 +196,40 @@ export function SettingsView({ resources }: SettingsViewProps) {
   return (
     <div className="space-y-10">
       <header>
-        <h1 className="mb-3 font-serif text-4xl font-bold">Backup &amp; data</h1>
-        <p className="text-[#627168]">
-          Recall keeps everything in this browser profile. That means nobody else can read it — and that
-          nobody else has a copy if the profile goes away.
-        </p>
+        <h1 className="mb-3 font-serif text-4xl font-bold">{t("settingsTitle")}</h1>
+        <p className="text-ink-soft">{t("settingsLead")}</p>
       </header>
 
-      <section className="relative overflow-hidden rounded-2xl border border-[#c9d3c3] bg-white p-8 shadow-sm">
+      <section className="relative overflow-hidden rounded-2xl border border-line bg-surface p-8 shadow-sm">
         {needsBackup && resources.length > 0 && (
-          <div className="absolute right-0 top-0 flex items-center gap-2 bg-[#D85A3E] px-4 py-1 text-[10px] font-bold uppercase tracking-widest text-white">
-            <AlertTriangle size={10} /> Backup recommended
+          <div className="absolute right-0 top-0 flex items-center gap-2 bg-ember px-4 py-1 text-[10px] font-bold uppercase tracking-widest text-white">
+            <AlertTriangle size={10} /> {t("settingsBackupRecommended")}
           </div>
         )}
 
-        <h2 className="mb-2 font-serif text-xl font-bold">Your data</h2>
-        <p className="mb-6 text-sm text-[#627168]">
-          {resources.length} resource{resources.length === 1 ? "" : "s"} · last backup{" "}
-          {lastBackup ? new Date(lastBackup).toLocaleDateString() : "never"}
-          {capturesSinceBackup > 0 && ` · ${capturesSinceBackup} captured since`}
+        <h2 className="mb-2 font-serif text-xl font-bold">{t("settingsYourData")}</h2>
+        <p className="mb-6 text-sm text-ink-soft">
+          {plural(resources.length, "settingsResourceCountOne", "settingsResourceCountMany")}{" "}
+          {t(
+            "settingsLastBackup",
+            lastBackup ? new Date(lastBackup).toLocaleDateString() : t("settingsNever"),
+          )}
+          {capturesSinceBackup > 0 && ` ${t("settingsCapturedSince", capturesSinceBackup)}`}
         </p>
 
         <div className="flex flex-wrap gap-3">
           <Button
-            className="gap-2 bg-[#D85A3E] text-white hover:bg-[#c44d32]"
+            className="gap-2 bg-ember text-white hover:bg-ember-deep"
             onClick={() => void exportBackup()}
           >
-            <Download size={16} /> Export full backup
+            <Download size={16} /> {t("settingsExportFull")}
           </Button>
           <Button
             variant="outline"
-            className="gap-2 border-[#597c62] text-[#597c62] hover:bg-[#ecf3e9]"
+            className="gap-2 border-moss-ink text-moss-ink hover:bg-wash"
             onClick={() => fileInput.current?.click()}
           >
-            <Upload size={16} /> Restore from backup
+            <Upload size={16} /> {t("settingsRestoreFrom")}
           </Button>
           <input
             ref={fileInput}
@@ -228,126 +240,113 @@ export function SettingsView({ resources }: SettingsViewProps) {
           />
         </div>
 
-        <p className="mt-4 text-xs text-[#7a8c7b]">
-          Restoring merges into what you already have, matching pages by address — it will not create a second
-          copy of something you re-captured.
-        </p>
+        <p className="mt-4 text-xs text-ink-faint">{t("settingsRestoreHint")}</p>
       </section>
 
-      <section className="rounded-2xl border border-[#c9d3c3] bg-white p-8 shadow-sm">
+      <section className="rounded-2xl border border-line bg-surface p-8 shadow-sm">
         <div className="mb-2 flex items-center gap-2">
-          <CalendarClock size={20} className="text-[#597c62]" />
-          <h2 className="font-serif text-xl font-bold">Back up on its own</h2>
+          <CalendarClock size={20} className="text-moss-ink" />
+          <h2 className="font-serif text-xl font-bold">{t("settingsAutoBackupHeading")}</h2>
         </div>
         <AutoBackupToggle />
       </section>
 
-      <section className="rounded-2xl border border-[#c9d3c3] bg-white p-8 shadow-sm">
+      <section className="rounded-2xl border border-line bg-surface p-8 shadow-sm">
         <div className="mb-2 flex items-center gap-2">
-          <Bookmark size={20} className="text-[#597c62]" />
-          <h2 className="font-serif text-xl font-bold">Bring in your bookmarks</h2>
+          <Bookmark size={20} className="text-moss-ink" />
+          <h2 className="font-serif text-xl font-bold">{t("settingsBookmarksHeading")}</h2>
         </div>
-        <p className="mb-6 text-sm leading-relaxed text-[#627168]">
-          Recall reads your browser bookmarks once, asks for permission at that moment, and hands the
-          permission back afterwards. Each folder you made becomes a collection. Pages already in your library
-          are matched by address and left alone.
-        </p>
+        <p className="mb-6 text-sm leading-relaxed text-ink-soft">{t("settingsBookmarksLead")}</p>
 
         {bookmarkPlan ? (
-          <div className="space-y-4 rounded-xl border border-[#597c62]/30 bg-[#ecf3e9] p-5">
-            <p className="text-sm text-[#314239]">
-              <span className="font-bold">{bookmarkPlan.resources.length}</span> to import
-              {bookmarkPlan.collections.length > 0 && (
-                <>
-                  {" "}
-                  into <span className="font-bold">{bookmarkPlan.collections.length}</span> new collection
-                  {bookmarkPlan.collections.length === 1 ? "" : "s"}
-                </>
-              )}
-              .{bookmarkPlan.duplicates > 0 && ` ${bookmarkPlan.duplicates} already in your library.`}
-              {bookmarkPlan.skipped > 0 &&
-                ` ${bookmarkPlan.skipped} skipped — not a web address Recall can open.`}
+          <div className="space-y-4 rounded-xl border border-moss-ink/30 bg-wash p-5">
+            <p className="text-sm text-ink">
+              <span className="font-bold">{bookmarkPlan.resources.length}</span> {t("settingsPlanToImport")}
+              {bookmarkPlan.collections.length > 0 &&
+                ` ${plural(bookmarkPlan.collections.length, "settingsPlanIntoOne", "settingsPlanIntoMany")}`}
+              .{bookmarkPlan.duplicates > 0 && t("settingsPlanDuplicates", bookmarkPlan.duplicates)}
+              {bookmarkPlan.skipped > 0 && t("settingsPlanSkipped", bookmarkPlan.skipped)}
             </p>
-            <p className="text-xs text-[#597c62]">
-              They arrive unreviewed: findable straight away, but their titles — which the pages wrote, not
-              you — will not shape your subjects or tag suggestions until you have opened them.
-            </p>
+            <p className="text-xs text-moss-ink">{t("settingsPlanUnreviewed")}</p>
             <div className="flex flex-wrap gap-3">
               <Button
-                className="gap-2 bg-[#597c62] text-white hover:bg-[#4a6a53]"
+                className="gap-2 bg-moss text-white hover:bg-moss-deep"
                 onClick={() => void runBookmarkImport()}
                 disabled={importing}
               >
                 {importing ? <Loader2 size={16} className="animate-spin" /> : <Bookmark size={16} />}
-                Import {bookmarkPlan.resources.length}
+                {t("settingsImportCount", bookmarkPlan.resources.length)}
               </Button>
               <Button
                 variant="ghost"
-                className="text-[#7a8c7b]"
+                className="text-ink-faint"
                 onClick={() => {
                   setBookmarkPlan(undefined);
                   void releaseBookmarkPermission();
                 }}
                 disabled={importing}
               >
-                Cancel
+                {t("settingsCancel")}
               </Button>
             </div>
           </div>
         ) : (
           <Button
             variant="outline"
-            className="gap-2 border-[#597c62] text-[#597c62] hover:bg-[#ecf3e9]"
+            className="gap-2 border-moss-ink text-moss-ink hover:bg-wash"
             onClick={() => void previewBookmarks()}
             disabled={importing}
           >
             {importing ? <Loader2 size={16} className="animate-spin" /> : <Bookmark size={16} />}
-            Import browser bookmarks
+            {t("settingsImportBookmarks")}
           </Button>
         )}
       </section>
 
-      <section className="rounded-2xl border border-[#c9d3c3] bg-[#ecf3e9]/30 p-8 shadow-sm">
+      <section className="rounded-2xl border border-line bg-wash/30 p-8 shadow-sm">
         <div className="mb-2 flex items-center gap-2">
-          <ShieldCheck size={20} className="text-[#597c62]" />
-          <h2 className="font-serif text-xl font-bold">Storage</h2>
+          <ShieldCheck size={20} className="text-moss-ink" />
+          <h2 className="font-serif text-xl font-bold">{t("settingsStorageHeading")}</h2>
         </div>
-        <p className="mb-6 text-sm leading-relaxed text-[#627168]">
-          Recall asks the browser to mark its data as persistent, so it is not evicted when disk space runs
-          low.{" "}
+        <p className="mb-6 text-sm leading-relaxed text-ink-soft">
+          {t("settingsStorageLead")}{" "}
           {persisted === undefined
             ? ""
             : persisted
-              ? "This browser has granted that."
-              : "This browser has not granted that yet — it usually does once you have used the extension a few times."}
+              ? t("settingsStorageGranted")
+              : t("settingsStorageNotGranted")}
         </p>
 
         {usage && usage.quota > 0 && (
           <div className="space-y-2">
-            <div className="flex justify-between text-[10px] font-bold uppercase tracking-wider text-[#7a8c7b]">
-              <span>Used</span>
-              <span>
-                {usage.used.toFixed(1)} MB of {usage.quota.toFixed(0)} MB
-              </span>
+            <div className="flex justify-between text-[10px] font-bold uppercase tracking-wider text-ink-faint">
+              <span>{t("settingsUsed")}</span>
+              <span>{t("settingsUsedOf", usage.used.toFixed(1), usage.quota.toFixed(0))}</span>
             </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full border border-[#c9d3c3] bg-white">
+            <div className="h-1.5 w-full overflow-hidden rounded-full border border-line bg-surface">
               <div
-                className={`h-full ${usedFraction > 0.8 ? "bg-red-400" : "bg-[#597c62]"}`}
+                className={`h-full ${usedFraction > 0.8 ? "bg-alert" : "bg-moss"}`}
                 style={{ width: `${Math.min(100, usedFraction * 100)}%` }}
               />
             </div>
             {usedFraction > 0.8 && (
-              <p className="text-[10px] font-bold text-red-500">
-                Storage is nearly full. Export a backup and remove what you no longer need.
-              </p>
+              <p className="text-[10px] font-bold text-alert-ink">{t("settingsStorageNearlyFull")}</p>
             )}
           </div>
         )}
       </section>
 
-      <section className="rounded-2xl border border-[#c9d3c3] bg-white/40 p-8">
-        <h2 className="mb-4 font-serif text-xl font-bold">Capture</h2>
+      <section className="rounded-2xl border border-line bg-surface/40 p-8">
+        <h2 className="mb-4 font-serif text-xl font-bold">{t("settingsCaptureHeading")}</h2>
         <ConfirmBeforeSaveToggle />
+      </section>
+
+      <section className="rounded-2xl border border-line bg-surface/40 p-8">
+        <div className="mb-2 flex items-center gap-2">
+          <Palette size={20} className="text-moss-ink" />
+          <h2 className="font-serif text-xl font-bold">{t("settingsAppearanceHeading")}</h2>
+        </div>
+        <ThemeChoiceControl />
       </section>
     </div>
   );
@@ -376,7 +375,7 @@ function AutoBackupToggle() {
 
   const enable = async () => {
     if (typeof chrome === "undefined" || !chrome.permissions?.request) {
-      toast.error("Open Recall from its toolbar icon to turn this on.");
+      toast.error(t("settingsOpenFromToolbarDownloads"));
       return;
     }
 
@@ -388,13 +387,13 @@ function AutoBackupToggle() {
     }
 
     if (!granted) {
-      toast.info("Recall cannot write backup files without that permission.");
+      toast.info(t("settingsNoDownloadPermission"));
       return;
     }
 
     setEnabled(true);
     await writeAutoBackup(true);
-    toast.success("Automatic backups are on. Today's file is being written now.");
+    toast.success(t("settingsAutoBackupOn"));
   };
 
   const disable = async () => {
@@ -405,20 +404,18 @@ function AutoBackupToggle() {
     } catch {
       // The setting is off either way, which is what stops the schedule.
     }
-    toast.info("Automatic backups are off. The files already written are left alone.");
+    toast.info(t("settingsAutoBackupOff"));
   };
 
   return (
     <>
-      <div className="mb-6 flex items-center justify-between rounded-xl border border-[#c9d3c3] bg-[#ecf3e9]/30 p-4">
+      <div className="mb-6 flex items-center justify-between rounded-xl border border-line bg-wash/30 p-4">
         <div className="space-y-0.5 pr-6">
           <Label htmlFor="auto-backup" className="text-sm font-bold">
-            Export a backup every day
+            {t("settingsAutoBackupLabel")}
           </Label>
-          <p className="text-[10px] leading-relaxed text-[#7a8c7b]">
-            Writes your whole library to <span className="font-bold">{BACKUP_FOLDER}</span> in your downloads
-            folder, once a day, without asking. Recall keeps the {BACKUP_KEEP} most recent files it wrote and
-            deletes its own older ones — it never touches a backup you exported by hand.
+          <p className="text-[10px] leading-relaxed text-ink-faint">
+            {t("settingsAutoBackupHint", BACKUP_FOLDER, BACKUP_KEEP)}
           </p>
         </div>
         <Switch
@@ -434,11 +431,7 @@ function AutoBackupToggle() {
         />
       </div>
 
-      <p className="text-xs leading-relaxed text-[#627168]">
-        The file is unencrypted JSON and contains everything you saved, including the text and screenshots of
-        pages behind a login. Anything with access to your downloads folder — backup software and sync clients
-        included — can read it. That is the trade for a copy that survives the profile.
-      </p>
+      <p className="text-xs leading-relaxed text-ink-soft">{t("settingsAutoBackupWarning")}</p>
     </>
   );
 }
@@ -451,15 +444,12 @@ function ConfirmBeforeSaveToggle() {
   }, []);
 
   return (
-    <div className="flex items-center justify-between rounded-xl border border-[#c9d3c3] bg-[#ecf3e9]/30 p-4">
+    <div className="flex items-center justify-between rounded-xl border border-line bg-wash/30 p-4">
       <div className="space-y-0.5">
         <Label htmlFor="confirm-before-save" className="text-sm font-bold">
-          Review before saving
+          {t("settingsConfirmLabel")}
         </Label>
-        <p className="text-[10px] text-[#7a8c7b]">
-          Keep the capture form open so you can edit the suggestions. Turn it off and clicking the Recall icon
-          saves the page straight away, with the name, description and tags the page supplies.
-        </p>
+        <p className="text-[10px] text-ink-faint">{t("settingsConfirmHint")}</p>
       </div>
       <Switch
         id="confirm-before-save"
@@ -470,5 +460,71 @@ function ConfirmBeforeSaveToggle() {
         }}
       />
     </div>
+  );
+}
+
+/** What each choice is called, and what it does, in the order offered. */
+const THEME_LABELS: Record<ThemeChoice, { name: MessageKey; hint: MessageKey }> = {
+  system: { name: "settingsSchemeSystemName", hint: "settingsSchemeSystemHint" },
+  light: { name: "settingsSchemeLightName", hint: "settingsSchemeLightHint" },
+  dark: { name: "settingsSchemeDarkName", hint: "settingsSchemeDarkHint" },
+};
+
+/**
+ * The colour scheme, as three choices rather than a switch.
+ *
+ * A radio group and not a toggle because "follow my browser" is a value of its
+ * own: a two-state switch has nowhere to put it, and once anyone had touched
+ * such a switch there would be no way back to following the system.
+ *
+ * Real `<input type="radio">` elements, so arrow keys move between them, the
+ * group is one tab stop, and the focus ring comes from the browser. The visible
+ * state is on the label, which is why every one of them carries a
+ * `has-[:focus-visible]` ring as well as a checked style.
+ */
+function ThemeChoiceControl() {
+  const { choice, setChoice, theme } = useTheme();
+
+  return (
+    <fieldset className="space-y-3">
+      <legend className="mb-3 text-sm font-bold">
+        {t("settingsSchemeLegend")}
+        <span className="ml-2 font-normal text-ink-faint">
+          {t(
+            choice === "system" ? "settingsSchemeShowingSystem" : "settingsSchemeShowing",
+            theme === "dark" ? t("settingsSchemeDark") : t("settingsSchemeLight"),
+          )}
+        </span>
+      </legend>
+
+      {THEME_CHOICES.map((option) => {
+        const { name, hint } = THEME_LABELS[option];
+        const active = choice === option;
+
+        return (
+          <label
+            key={option}
+            className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-moss-ink has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-paper ${
+              active ? "border-moss-ink bg-wash" : "border-line hover:bg-wash/40"
+            }`}
+          >
+            <input
+              type="radio"
+              name="theme-choice"
+              value={option}
+              checked={active}
+              onChange={() => setChoice(option)}
+              className="mt-0.5 h-4 w-4 accent-moss"
+            />
+            <span className="space-y-0.5">
+              <span className="block text-sm font-bold">{t(name)}</span>
+              <span className="block text-[10px] leading-relaxed text-ink-faint">{t(hint)}</span>
+            </span>
+          </label>
+        );
+      })}
+
+      <p className="text-xs leading-relaxed text-ink-soft">{t("settingsSchemeFootnote")}</p>
+    </fieldset>
   );
 }

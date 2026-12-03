@@ -29,7 +29,14 @@ import {
   X,
 } from "lucide-react";
 import { Toaster, toast } from "sonner";
+import { applyStoredTheme } from "@/lib/theme";
+import { plural, t } from "@/lib/i18n";
+import { RESOURCE_TYPES } from "@/lib/resource-types";
 import "@/index.css";
+
+// Before anything renders: the popup mounts its own tree with no ThemeProvider,
+// and a scheme applied in an effect would show one white frame on every open.
+const POPUP_THEME = applyStoredTheme();
 
 /**
  * Collects a crop the service worker left behind, if it belongs to this page.
@@ -64,15 +71,6 @@ async function bumpCaptureCount() {
   const count = typeof capturesSinceBackup === "number" ? capturesSinceBackup : 0;
   await chrome.storage.local.set({ capturesSinceBackup: count + 1 });
 }
-
-const RESOURCE_TYPES: { value: ResourceType; label: string }[] = [
-  { value: "page", label: "Web page" },
-  { value: "documentation", label: "Documentation" },
-  { value: "tool", label: "Tool / app" },
-  { value: "script", label: "Script / code" },
-  { value: "document", label: "Document / PDF" },
-  { value: "note", label: "Note" },
-];
 
 function openDashboard(search = "") {
   window.open(chrome.runtime.getURL(`index.html${search}`), "_blank");
@@ -130,7 +128,7 @@ export function Popup() {
     async (resource: MemoryResource) => {
       const target = safeHttpUrl(resource.url);
       if (!target) {
-        toast.error("That entry does not point at a web address.");
+        toast.error(t("popupNotAWebAddress"));
         return;
       }
       try {
@@ -171,7 +169,7 @@ export function Popup() {
         // unrelated capture picked it up instead.
         const pending = await takePendingScreenshot(activeTab);
         if (pending.status === "elsewhere") {
-          toast.info(`A screenshot from ${pending.domain} is waiting — open Recall on that page.`);
+          toast.info(t("popupScreenshotElsewhere", pending.domain));
         }
         if (pending.status === "ready") setScreenshotFrom(pending.domain);
 
@@ -222,7 +220,7 @@ export function Popup() {
         }
       } catch (error) {
         console.error("[Recall] Capture failed:", error);
-        toast.error("Could not read this page.");
+        toast.error(t("popupCouldNotRead"));
       } finally {
         if (!closing) setLoading(false);
       }
@@ -258,7 +256,7 @@ export function Popup() {
       setTimeout(() => window.close(), 900);
     } catch (error) {
       console.error("[Recall] Save failed:", error);
-      toast.error("Failed to save. Your library was not changed.");
+      toast.error(t("popupSaveFailed"));
     } finally {
       setSaving(false);
     }
@@ -266,13 +264,13 @@ export function Popup() {
 
   const handleSave = async () => {
     if (!draft?.name.trim()) {
-      toast.error("Give this a name first.");
+      toast.error(t("popupNameFirst"));
       return;
     }
     // The form was on screen and this is the user pressing Save, so whatever
     // the page asserted has now been seen by someone who can correct it. That
     // is the whole of what `reviewed` records.
-    await persist({ ...draft, reviewed: true }, existing ? "Updated in Recall" : "Saved to Recall");
+    await persist({ ...draft, reviewed: true }, existing ? t("popupUpdated") : t("popupSaved"));
     if (!existing) await bumpCaptureCount();
   };
 
@@ -289,7 +287,7 @@ export function Popup() {
         whenToRemember: draft.whenToRemember,
         reviewed: true,
       },
-      "Saved as a new entry",
+      t("popupSavedAsNew"),
     );
   };
 
@@ -304,10 +302,10 @@ export function Popup() {
       // which tab gets injected into and photographed is never something a
       // message gets to choose.
       void chrome.runtime.sendMessage({ type: "START_AREA_CAPTURE" });
-      toast.info("Drag to select an area — Recall will reopen with the crop.");
+      toast.info(t("popupDragToSelect"));
       setTimeout(() => window.close(), 600);
     } catch {
-      toast.error("Could not start the capture.");
+      toast.error(t("popupCaptureFailed"));
       setCapturing(false);
     }
   };
@@ -321,36 +319,33 @@ export function Popup() {
   // people distrust a capture tool.
   if (savedWithoutReview) {
     return (
-      <div className="flex h-[280px] w-[400px] flex-col items-center justify-center gap-3 bg-[#FBF8F1] px-8 text-[#314239]">
-        <CheckCircle2 size={32} className="text-[#597c62]" />
-        <p className="font-serif text-lg font-bold">Saved to Recall</p>
-        <p className="line-clamp-2 text-center text-xs text-[#597c62]">{savedWithoutReview}</p>
-        <p className="text-center text-[10px] text-[#7a8c7b]">
-          Saved straight away because “Review before saving” is off. The name, description and tags came from
-          the page — edit them any time in the library.
-        </p>
+      <div className="flex h-[280px] w-[400px] flex-col items-center justify-center gap-3 bg-paper px-8 text-ink">
+        <CheckCircle2 size={32} className="text-moss-ink" />
+        <p className="font-serif text-lg font-bold">{t("popupSaved")}</p>
+        <p className="line-clamp-2 text-center text-xs text-moss-ink">{savedWithoutReview}</p>
+        <p className="text-center text-[10px] text-ink-faint">{t("popupSavedWithoutReviewHint")}</p>
       </div>
     );
   }
 
   if (loading || !draft) {
     return (
-      <div className="flex h-[500px] w-[400px] items-center justify-center bg-[#FBF8F1]">
-        <Loader2 className="animate-spin text-[#D85A3E]" size={32} />
+      <div className="flex h-[500px] w-[400px] items-center justify-center bg-paper">
+        <Loader2 className="animate-spin text-ember-ink" size={32} />
       </div>
     );
   }
 
   return (
-    <div className="max-h-[600px] w-[400px] overflow-y-auto bg-[#FBF8F1] p-6 font-sans text-[#314239]">
+    <div className="max-h-[600px] w-[400px] overflow-y-auto bg-paper p-6 font-sans text-ink">
       <header className="mb-5 flex items-center justify-between">
         <div className="flex items-center gap-2">
           <img src="icons/icon-32.png" alt="" className="h-8 w-8 rounded" />
           <h1 className="font-serif text-xl font-bold tracking-tight">
-            {existing ? "Already in Recall" : "Capture"}
+            {existing ? t("popupHeadingExisting") : t("popupHeadingCapture")}
           </h1>
         </div>
-        <Button variant="ghost" size="icon" onClick={() => window.close()} aria-label="Close">
+        <Button variant="ghost" size="icon" onClick={() => window.close()} aria-label={t("popupClose")}>
           <X size={20} />
         </Button>
       </header>
@@ -365,46 +360,44 @@ export function Popup() {
 
       {!searching &&
         (existing ? (
-          <div className="mb-5 flex items-start gap-2 rounded-lg border border-[#597c62]/30 bg-[#ecf3e9] p-3 text-xs text-[#597c62]">
+          <div className="mb-5 flex items-start gap-2 rounded-lg border border-moss-ink/30 bg-wash p-3 text-xs text-moss-ink">
             <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
             <div>
-              <p className="font-bold">You saved this page {relativeTime(existing.createdAt)}.</p>
+              <p className="font-bold">{t("popupSavedThisPage", relativeTime(existing.createdAt))}</p>
               <p className="opacity-80">
-                {existing.viewCount
-                  ? `Opened ${existing.viewCount} time${existing.viewCount === 1 ? "" : "s"} since. `
-                  : ""}
-                Edits below update that entry instead of adding a duplicate.
+                {existing.viewCount ? plural(existing.viewCount, "popupOpenedOne", "popupOpenedMany") : ""}
+                {t("popupEditsUpdate")}
               </p>
             </div>
           </div>
         ) : (
-          <div className="mb-4 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-[#7a8c7b]">
-            <Sparkles size={12} /> This page filled these in — worth a look
+          <div className="mb-4 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-ink-faint">
+            <Sparkles size={12} /> {t("popupPageFilledThese")}
           </div>
         ))}
 
       {!searching && (
         <div className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="name">Name</Label>
+            <Label htmlFor="name">{t("popupName")}</Label>
             <Input
               id="name"
               value={draft.name}
               onChange={(event) => update({ name: event.target.value })}
-              className="border-[#c9d3c3] bg-white/50"
+              className="border-line bg-surface/50"
             />
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="type">Type</Label>
+            <Label htmlFor="type">{t("popupType")}</Label>
             <Select value={draft.type} onValueChange={(value) => update({ type: value as ResourceType })}>
-              <SelectTrigger id="type" className="border-[#c9d3c3] bg-white/50">
+              <SelectTrigger id="type" className="border-line bg-surface/50">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {RESOURCE_TYPES.map((option) => (
                   <SelectItem key={option.value} value={option.value}>
-                    {option.label}
+                    {t(option.label)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -412,29 +405,29 @@ export function Popup() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="description">Description</Label>
+            <Label htmlFor="description">{t("popupDescription")}</Label>
             <Textarea
               id="description"
               value={draft.description}
               onChange={(event) => update({ description: event.target.value })}
-              className="h-20 border-[#c9d3c3] bg-white/50"
+              className="h-20 border-line bg-surface/50"
             />
           </div>
 
           <div className="space-y-2">
-            <Label>Tags</Label>
+            <Label>{t("popupTags")}</Label>
             <TagInput value={draft.tags} onChange={(tags) => update({ tags })} />
             {suggestedTags.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                <span className="text-[10px] uppercase tracking-widest text-[#7a8c7b]">
-                  From similar saves
+                <span className="text-[10px] uppercase tracking-widest text-ink-faint">
+                  {t("popupFromSimilarSaves")}
                 </span>
                 {suggestedTags.map((tag) => (
                   <button
                     key={tag}
                     type="button"
                     onClick={() => update({ tags: [...draft.tags, tag] })}
-                    className="rounded-full border border-dashed border-[#c9d3c3] px-2 py-0.5 text-xs text-[#597c62] transition-colors hover:border-[#597c62] hover:bg-[#ecf3e9]"
+                    className="rounded-full border border-dashed border-line px-2 py-0.5 text-xs text-moss-ink transition-colors hover:border-moss-ink hover:bg-wash focus-visible:border-moss-ink focus-visible:bg-wash focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-ink"
                   >
                     + {tag}
                   </button>
@@ -445,16 +438,16 @@ export function Popup() {
 
           {collections.length > 0 && (
             <div className="space-y-2">
-              <Label>Collection</Label>
+              <Label>{t("popupCollection")}</Label>
               <Select
                 value={draft.collectionIds[0] ?? "none"}
                 onValueChange={(value) => update({ collectionIds: value === "none" ? [] : [value] })}
               >
-                <SelectTrigger className="border-[#c9d3c3] bg-white/50">
+                <SelectTrigger className="border-line bg-surface/50">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">No collection</SelectItem>
+                  <SelectItem value="none">{t("popupNoCollection")}</SelectItem>
                   {collections.map((collection) => (
                     <SelectItem key={collection.id} value={collection.id}>
                       {collection.name}
@@ -466,9 +459,9 @@ export function Popup() {
                 <button
                   type="button"
                   onClick={() => update({ collectionIds: [suggestedCollection.collection.id] })}
-                  className="text-[11px] text-[#597c62] underline decoration-dotted hover:text-[#D85A3E]"
+                  className="rounded text-[11px] text-moss-ink underline decoration-dotted hover:text-ember-ink focus-visible:text-ember-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-ink"
                 >
-                  Looks like “{suggestedCollection.collection.name}” — add it?
+                  {t("popupSuggestCollection", suggestedCollection.collection.name)}
                 </button>
               )}
             </div>
@@ -479,39 +472,46 @@ export function Popup() {
             id="when-to-remember"
             value={draft.whenToRemember}
             onChange={(whenToRemember) => update({ whenToRemember })}
-            hint="The words you would search for in six months. Weighted just under the title."
+            hint={t("cueHintPopup")}
           />
 
           <div className="space-y-2">
-            <Label htmlFor="notes">Notes</Label>
+            <Label htmlFor="notes">{t("popupNotes")}</Label>
             <Textarea
               id="notes"
               value={draft.notes}
               onChange={(event) => update({ notes: event.target.value })}
-              className="h-24 border-[#c9d3c3] bg-white/50 placeholder:text-[#7a8c7b]"
-              placeholder="Why is this worth keeping?"
+              className="h-24 border-line bg-surface/50 placeholder:text-ink-faint"
+              placeholder={t("popupNotesPlaceholder")}
             />
           </div>
 
           <div className="space-y-2">
             <Label className="flex items-center justify-between">
-              Visual context
+              {t("popupVisualContext")}
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-6 gap-1 text-[10px] text-[#D85A3E] hover:bg-[#D85A3E]/10 hover:text-[#D85A3E]"
+                className="h-6 gap-1 text-[10px] text-ember-ink hover:bg-ember/10 hover:text-ember-ink"
                 onClick={handleCaptureArea}
                 disabled={capturing || tab?.id === undefined}
               >
                 {capturing ? <Loader2 size={10} className="animate-spin" /> : <Camera size={10} />}
-                {screenshot ? "Recapture" : "Capture area"}
+                {screenshot ? t("popupRecapture") : t("popupCaptureArea")}
               </Button>
             </Label>
             {screenshot ? (
               <>
-                <div className="group relative overflow-hidden rounded-md border border-[#c9d3c3] bg-white">
-                  <img src={screenshot} className="h-auto max-h-32 w-full object-cover" alt="Captured area" />
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
+                <div className="group relative overflow-hidden rounded-md border border-line bg-surface">
+                  <img
+                    src={screenshot}
+                    className="h-auto max-h-32 w-full object-cover"
+                    alt={t("popupCapturedAreaAlt")}
+                  />
+                  {/* `focus-within` as well as hover: Remove is a real button
+                      and Tab reaches it, so without this the focus would sit on
+                      a control nobody can see. */}
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                     <Button
                       variant="ghost"
                       size="sm"
@@ -521,20 +521,20 @@ export function Popup() {
                         setScreenshotFrom(undefined);
                       }}
                     >
-                      <X size={14} className="mr-1" /> Remove
+                      <X size={14} className="mr-1" /> {t("popupRemove")}
                     </Button>
                   </div>
                 </div>
                 {/* An image attached from the queue is the one case where what you
                   see was not taken just now, so it says where it came from. */}
                 {screenshotFrom && (
-                  <p className="text-[10px] text-[#7a8c7b]">Captured from {screenshotFrom}</p>
+                  <p className="text-[10px] text-ink-faint">{t("popupCapturedFrom", screenshotFrom)}</p>
                 )}
               </>
             ) : (
-              <div className="flex h-20 flex-col items-center justify-center rounded-md border-2 border-dashed border-[#c9d3c3] bg-white/30 text-[#7a8c7b]">
+              <div className="flex h-20 flex-col items-center justify-center rounded-md border-2 border-dashed border-line bg-surface/30 text-ink-faint">
                 <ImageIcon size={20} className="mb-1 opacity-50" />
-                <span className="text-[10px]">No screenshot attached</span>
+                <span className="text-[10px]">{t("popupNoScreenshot")}</span>
               </div>
             )}
           </div>
@@ -542,7 +542,7 @@ export function Popup() {
           <div className="flex flex-col gap-3 pt-2">
             <div className="flex gap-3">
               <Button
-                className="flex-1 bg-[#D85A3E] text-white hover:bg-[#c44d32]"
+                className="flex-1 bg-ember text-white hover:bg-ember-deep"
                 onClick={handleSave}
                 disabled={saving}
               >
@@ -551,23 +551,23 @@ export function Popup() {
                 ) : (
                   <Save className="mr-2" size={18} />
                 )}
-                {existing ? "Update" : "Save to Recall"}
+                {existing ? t("popupUpdate") : t("popupSaveButton")}
               </Button>
               {existing ? (
                 <Button
                   variant="outline"
-                  className="border-[#c9d3c3] text-[#7a8c7b]"
+                  className="border-line text-ink-faint"
                   onClick={() => openDashboard(`?resource=${encodeURIComponent(existing.id)}`)}
                 >
-                  <Library size={16} className="mr-1" /> Open
+                  <Library size={16} className="mr-1" /> {t("popupOpen")}
                 </Button>
               ) : (
                 <Button
                   variant="outline"
-                  className="flex-1 border-[#c9d3c3] text-[#7a8c7b]"
+                  className="flex-1 border-line text-ink-faint"
                   onClick={() => window.close()}
                 >
-                  Cancel
+                  {t("popupCancel")}
                 </Button>
               )}
             </div>
@@ -576,46 +576,46 @@ export function Popup() {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-7 text-[11px] text-[#7a8c7b] hover:text-[#597c62]"
+                className="h-7 text-[11px] text-ink-faint hover:text-moss-ink"
                 onClick={handleSaveAsNew}
                 disabled={saving}
               >
-                Save as a separate entry instead
+                {t("popupSaveSeparate")}
               </Button>
             )}
 
-            <div className="flex items-center justify-between border-t border-[#c9d3c3]/50 pt-2">
+            <div className="flex items-center justify-between border-t border-line/50 pt-2">
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8 gap-1 text-[10px] text-[#7a8c7b] hover:text-[#597c62]"
+                className="h-8 gap-1 text-[10px] text-ink-faint hover:text-moss-ink"
                 onClick={() => openDashboard()}
               >
-                <SettingsIcon size={12} /> Library &amp; settings
+                <SettingsIcon size={12} /> {t("popupLibraryAndSettings")}
               </Button>
 
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8 gap-1 text-[10px] text-amber-600 hover:bg-amber-50 hover:text-amber-700"
+                className="h-8 gap-1 text-[10px] text-caution-ink hover:bg-caution-wash hover:text-caution-ink"
                 onClick={async () => {
                   try {
                     downloadJson("recall-emergency-export.json", await repository.listResources());
-                    toast.success("Exported");
+                    toast.success(t("popupExported"));
                   } catch {
-                    toast.error("Export failed");
+                    toast.error(t("popupExportFailed"));
                   }
                 }}
               >
-                <AlertCircle size={12} /> Emergency export
+                <AlertCircle size={12} /> {t("popupEmergencyExport")}
               </Button>
             </div>
           </div>
         </div>
       )}
 
-      <footer className="mt-6 border-t border-[#c9d3c3] pt-4 text-center text-[10px] text-[#7a8c7b]">
-        Everything stays on this device.
+      <footer className="mt-6 border-t border-line pt-4 text-center text-[10px] text-ink-faint">
+        {t("popupFooter")}
       </footer>
     </div>
   );
@@ -631,7 +631,7 @@ const container = document.getElementById("popup-root");
 if (container)
   createRoot(container).render(
     <>
-      <Toaster position="top-center" />
+      <Toaster position="top-center" theme={POPUP_THEME} />
       <Popup />
     </>,
   );

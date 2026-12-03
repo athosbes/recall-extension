@@ -1,5 +1,6 @@
 import { useState, type KeyboardEvent } from "react";
 import { X } from "lucide-react";
+import { t } from "@/lib/i18n";
 
 interface TagInputProps {
   value: string[];
@@ -8,7 +9,7 @@ interface TagInputProps {
 }
 
 /** Editable list of short labels. Enter or comma commits, Backspace removes. */
-export function TagInput({ value, onChange, placeholder = "Add a tag…" }: TagInputProps) {
+export function TagInput({ value, onChange, placeholder }: TagInputProps) {
   const [draft, setDraft] = useState("");
 
   const commit = (raw: string) => {
@@ -27,17 +28,17 @@ export function TagInput({ value, onChange, placeholder = "Add a tag…" }: TagI
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-[#c9d3c3] bg-white/50 p-2 min-h-[40px] focus-within:ring-1 focus-within:ring-[#D85A3E]">
+    <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-line bg-surface/50 p-2 min-h-[40px] focus-within:ring-1 focus-within:ring-ember-ink">
       {value.map((tag) => (
         <span
           key={tag}
-          className="inline-flex items-center gap-1 rounded bg-[#ecf3e9] px-2 py-0.5 text-xs text-[#597c62]"
+          className="inline-flex items-center gap-1 rounded bg-wash px-2 py-0.5 text-xs text-moss-ink"
         >
           {tag}
           <button
             type="button"
-            aria-label={`Remove ${tag}`}
-            className="opacity-60 hover:opacity-100"
+            aria-label={t("tagRemove", tag)}
+            className="rounded opacity-60 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-ink"
             onClick={() => onChange(value.filter((entry) => entry !== tag))}
           >
             <X size={11} />
@@ -49,8 +50,8 @@ export function TagInput({ value, onChange, placeholder = "Add a tag…" }: TagI
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={onKeyDown}
         onBlur={() => commit(draft)}
-        placeholder={value.length ? "" : placeholder}
-        className="flex-1 min-w-[80px] bg-transparent text-sm outline-none placeholder:text-[#7a8c7b]"
+        placeholder={value.length ? "" : (placeholder ?? t("tagPlaceholder"))}
+        className="flex-1 min-w-[80px] bg-transparent text-sm outline-none placeholder:text-ink-faint"
       />
     </div>
   );

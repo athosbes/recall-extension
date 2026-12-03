@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { t } from "@/lib/i18n";
 import { downloadJson } from "@/lib/capture";
 import { repository } from "@/lib/memory";
 import { AlertTriangle, ChevronDown, Download, RotateCcw } from "lucide-react";
@@ -57,11 +58,8 @@ class ErrorBoundary extends Component<Props, State> {
           <div className="flex w-full max-w-xl flex-col items-center">
             <AlertTriangle size={40} className="mb-5 flex-shrink-0 text-destructive" />
 
-            <h2 className="mb-2 text-xl">Recall could not open your library.</h2>
-            <p className="mb-6 text-center text-sm text-muted-foreground">
-              Nothing has been deleted — everything you saved is still on this device. Take a backup first,
-              then reload; if the reload lands here again, that backup is what makes the problem fixable.
-            </p>
+            <h2 className="mb-2 text-xl">{t("crashHeading")}</h2>
+            <p className="mb-6 text-center text-sm text-muted-foreground">{t("crashBody")}</p>
 
             <div className="mb-6 flex flex-wrap items-center justify-center gap-3">
               <button
@@ -73,7 +71,7 @@ class ErrorBoundary extends Component<Props, State> {
                 )}
               >
                 <Download size={16} />
-                Export a backup
+                {t("crashExport")}
               </button>
 
               <button
@@ -84,23 +82,21 @@ class ErrorBoundary extends Component<Props, State> {
                 )}
               >
                 <RotateCcw size={16} />
-                Reload
+                {t("crashReload")}
               </button>
             </div>
 
             {this.state.exportFailed && (
-              <p className="mb-6 text-center text-sm text-destructive">
-                The export failed too. The details below are worth including in a bug report.
-              </p>
+              <p className="mb-6 text-center text-sm text-destructive">{t("crashExportFailed")}</p>
             )}
 
             <details className="w-full rounded bg-muted">
               <summary className="flex cursor-pointer items-center gap-1.5 p-3 text-sm text-muted-foreground">
                 <ChevronDown size={14} />
-                Technical details
+                {t("crashDetails")}
               </summary>
               <pre className="max-h-64 overflow-auto px-3 pb-3 text-xs whitespace-break-spaces text-muted-foreground">
-                {this.state.error?.stack ?? this.state.error?.message ?? "No details were recorded."}
+                {this.state.error?.stack ?? this.state.error?.message ?? t("crashNoDetails")}
               </pre>
             </details>
           </div>

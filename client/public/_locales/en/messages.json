@@ -1,0 +1,861 @@
+{
+  "actionTitle": {
+    "message": "Capture to Recall"
+  },
+  "actionTitleSaved": {
+    "message": "Already in Recall — $1"
+  },
+  "cardDelete": {
+    "message": "Delete"
+  },
+  "cardEdit": {
+    "message": "Edit"
+  },
+  "cardKeepLink": {
+    "message": "Keep this link"
+  },
+  "cardLinkedByYou": {
+    "message": "linked by you"
+  },
+  "cardMatchedFields": {
+    "message": "matched $1"
+  },
+  "cardNoDomain": {
+    "message": "no domain"
+  },
+  "cardOpen": {
+    "message": "Open"
+  },
+  "cardRelatedHeading": {
+    "message": "Related in your library"
+  },
+  "cardRemoveLink": {
+    "message": "Remove this link"
+  },
+  "cardSaved": {
+    "message": "· saved $1"
+  },
+  "cardSharedTerms": {
+    "message": "both: $1"
+  },
+  "commandCapture": {
+    "message": "Capture the current page to Recall"
+  },
+  "crashBody": {
+    "message": "Nothing has been deleted — everything you saved is still on this device. Take a backup first, then reload; if the reload lands here again, that backup is what makes the problem fixable."
+  },
+  "crashDetails": {
+    "message": "Technical details"
+  },
+  "crashExport": {
+    "message": "Export a backup"
+  },
+  "crashExportFailed": {
+    "message": "The export failed too. The details below are worth including in a bug report."
+  },
+  "crashHeading": {
+    "message": "Recall could not open your library."
+  },
+  "crashNoDetails": {
+    "message": "No details were recorded."
+  },
+  "crashReload": {
+    "message": "Reload"
+  },
+  "cueHintMultiline": {
+    "message": "One per line. Searched just under the title."
+  },
+  "cueHintPopup": {
+    "message": "The words you would search for in six months. Weighted just under the title."
+  },
+  "cueLabel": {
+    "message": "When would you want this back?"
+  },
+  "cuePlaceholder": {
+    "message": "next time I set up a database"
+  },
+  "dashboardLoadFailed": {
+    "message": "Recall could not open your library."
+  },
+  "dashboardTryAgain": {
+    "message": "Try again"
+  },
+  "editCancel": {
+    "message": "Cancel"
+  },
+  "editCollections": {
+    "message": "Collections"
+  },
+  "editDescription": {
+    "message": "Description"
+  },
+  "editLinkPlaceholder": {
+    "message": "Link to another saved page…"
+  },
+  "editLinkTypeLabel": {
+    "message": "What $1 is to this page"
+  },
+  "editLinkedPages": {
+    "message": "Linked pages"
+  },
+  "editLinksHint": {
+    "message": "Links work both ways and survive regardless of whether the two pages share any words."
+  },
+  "editName": {
+    "message": "Name"
+  },
+  "editNotes": {
+    "message": "Notes"
+  },
+  "editNotesPlaceholder": {
+    "message": "Why is this worth keeping?"
+  },
+  "editNothingElseMatches": {
+    "message": "Nothing else matches “$1”."
+  },
+  "editSave": {
+    "message": "Save changes"
+  },
+  "editSuggested": {
+    "message": "Suggested"
+  },
+  "editTags": {
+    "message": "Tags"
+  },
+  "editTitle": {
+    "message": "Edit resource"
+  },
+  "editType": {
+    "message": "Type"
+  },
+  "editUnlink": {
+    "message": "Unlink $1"
+  },
+  "editUrl": {
+    "message": "URL"
+  },
+  "editUrlHint": {
+    "message": "Changing this changes which page Recall recognises as already saved."
+  },
+  "emptyBodyEnd": {
+    "message": ". Recall fills in the title, description and tags for you."
+  },
+  "emptyBodyStart": {
+    "message": "Open any page and click the Recall icon in your toolbar, or press"
+  },
+  "emptyHint": {
+    "message": "Already saved a page? The toolbar icon shows a ✓ when you are on it."
+  },
+  "emptyTitle": {
+    "message": "Nothing saved yet"
+  },
+  "errorAreaTooSmall": {
+    "message": "Selected area was too small"
+  },
+  "errorCancelled": {
+    "message": "Cancelled"
+  },
+  "errorNoActiveTab": {
+    "message": "No active tab to capture."
+  },
+  "errorNotAllowed": {
+    "message": "Not allowed."
+  },
+  "errorSelectionInProgress": {
+    "message": "A selection is already in progress"
+  },
+  "errorTabChanged": {
+    "message": "The tab changed before the screenshot was taken."
+  },
+  "extensionDescription": {
+    "message": "Local-first bookmarking: capture a page with its context, then find it again by describing it."
+  },
+  "extensionName": {
+    "message": "Recall",
+    "description": "The extension's name, which is not translated."
+  },
+  "filterAllCollections": {
+    "message": "All collections"
+  },
+  "filterAllSites": {
+    "message": "All sites"
+  },
+  "filterAllTags": {
+    "message": "All tags"
+  },
+  "filterAllTypes": {
+    "message": "All types"
+  },
+  "filterCollection": {
+    "message": "Collection"
+  },
+  "filterCount": {
+    "message": "$1 of $2"
+  },
+  "filterSite": {
+    "message": "Site"
+  },
+  "filterSort": {
+    "message": "Sort"
+  },
+  "filterTag": {
+    "message": "Tag"
+  },
+  "filterType": {
+    "message": "Type"
+  },
+  "libraryAddCollection": {
+    "message": "Create collection"
+  },
+  "libraryClear": {
+    "message": "clear"
+  },
+  "libraryCollectionCreated": {
+    "message": "Created “$1”"
+  },
+  "libraryCollectionRemoved": {
+    "message": "Removed “$1” — its pages were kept."
+  },
+  "libraryCollections": {
+    "message": "Collections"
+  },
+  "libraryCountMany": {
+    "message": "$1 pages kept"
+  },
+  "libraryCountOne": {
+    "message": "1 page kept"
+  },
+  "libraryDeleteCollection": {
+    "message": "Delete $1"
+  },
+  "libraryDuplicateCollection": {
+    "message": "You already have a collection with that name."
+  },
+  "libraryEyebrow": {
+    "message": "Your library"
+  },
+  "libraryFoundBy": {
+    "message": "found by “$1”"
+  },
+  "libraryLead": {
+    "message": "Everything you have captured, with the notes and tags you gave it. Edit anything here — nothing is frozen at the moment you saved it."
+  },
+  "libraryNewCollection": {
+    "message": "New collection name…"
+  },
+  "libraryNoCollections": {
+    "message": "No collections yet. Create one to group related pages."
+  },
+  "libraryNoMatch": {
+    "message": "Nothing matches those filters."
+  },
+  "libraryRecentlyOpened": {
+    "message": "Recently opened"
+  },
+  "librarySearchInstead": {
+    "message": "Search instead"
+  },
+  "librarySearchInsteadLead": {
+    "message": "Looking for something specific?"
+  },
+  "libraryShowMore": {
+    "message": "Show $1 more"
+  },
+  "librarySubjects": {
+    "message": "Subjects running through your library"
+  },
+  "linkTypeAlternativeTo": {
+    "message": "Alternative to"
+  },
+  "linkTypePartOf": {
+    "message": "Part of"
+  },
+  "linkTypeRelatedTo": {
+    "message": "Related to"
+  },
+  "linkTypeSolves": {
+    "message": "Solves"
+  },
+  "linkTypeUsedWith": {
+    "message": "Used with"
+  },
+  "menuSaveLink": {
+    "message": "Save this link to Recall"
+  },
+  "menuSavePage": {
+    "message": "Save this page to Recall"
+  },
+  "menuSaveSelection": {
+    "message": "Save selection to Recall"
+  },
+  "menuSearchSelection": {
+    "message": "Search Recall for “%s”"
+  },
+  "navLibrary": {
+    "message": "Library"
+  },
+  "navSearch": {
+    "message": "Search"
+  },
+  "navSettings": {
+    "message": "Backup & data"
+  },
+  "notifyAutoBackupStoppedBody": {
+    "message": "Recall no longer has permission to save files, so the daily backup is off. Click here to turn it back on."
+  },
+  "notifyAutoBackupStoppedTitle": {
+    "message": "Recall: automatic backups stopped"
+  },
+  "notifyBackupButton": {
+    "message": "Open backup settings"
+  },
+  "notifyBackupByCount": {
+    "message": "$1 pages saved since your last backup. Click here to export one."
+  },
+  "notifyBackupByDate": {
+    "message": "It has been a week since your last backup. Click here to export one."
+  },
+  "notifyBackupFailedBody": {
+    "message": "Recall could not write today's backup. Your library is untouched — click here to export one by hand."
+  },
+  "notifyBackupFailedTitle": {
+    "message": "Recall: backup failed"
+  },
+  "notifyBackupTitle": {
+    "message": "Recall: backup reminder"
+  },
+  "notifyLinkRefusedBody": {
+    "message": "That link is not a web address, so Recall left it alone."
+  },
+  "notifyLinkRefusedTitle": {
+    "message": "Recall: nothing to save"
+  },
+  "notifyScreenshotBody": {
+    "message": "Click here to attach it to your capture."
+  },
+  "notifyScreenshotTitle": {
+    "message": "Screenshot ready"
+  },
+  "popupCancel": {
+    "message": "Cancel"
+  },
+  "popupCaptureArea": {
+    "message": "Capture area"
+  },
+  "popupCaptureFailed": {
+    "message": "Could not start the capture."
+  },
+  "popupCapturedAreaAlt": {
+    "message": "Captured area"
+  },
+  "popupCapturedFrom": {
+    "message": "Captured from $1"
+  },
+  "popupClose": {
+    "message": "Close"
+  },
+  "popupCollection": {
+    "message": "Collection"
+  },
+  "popupCouldNotRead": {
+    "message": "Could not read this page."
+  },
+  "popupDescription": {
+    "message": "Description"
+  },
+  "popupDragToSelect": {
+    "message": "Drag to select an area — Recall will reopen with the crop."
+  },
+  "popupEditsUpdate": {
+    "message": "Edits below update that entry instead of adding a duplicate."
+  },
+  "popupEmergencyExport": {
+    "message": "Emergency export"
+  },
+  "popupExportFailed": {
+    "message": "Export failed"
+  },
+  "popupExported": {
+    "message": "Exported"
+  },
+  "popupFooter": {
+    "message": "Everything stays on this device."
+  },
+  "popupFromSimilarSaves": {
+    "message": "From similar saves"
+  },
+  "popupHeadingCapture": {
+    "message": "Capture"
+  },
+  "popupHeadingExisting": {
+    "message": "Already in Recall"
+  },
+  "popupLibraryAndSettings": {
+    "message": "Library & settings"
+  },
+  "popupName": {
+    "message": "Name"
+  },
+  "popupNameFirst": {
+    "message": "Give this a name first."
+  },
+  "popupNoCollection": {
+    "message": "No collection"
+  },
+  "popupNoScreenshot": {
+    "message": "No screenshot attached"
+  },
+  "popupNotAWebAddress": {
+    "message": "That entry does not point at a web address."
+  },
+  "popupNotes": {
+    "message": "Notes"
+  },
+  "popupNotesPlaceholder": {
+    "message": "Why is this worth keeping?"
+  },
+  "popupOpen": {
+    "message": "Open"
+  },
+  "popupOpenedMany": {
+    "message": "Opened $1 times since. "
+  },
+  "popupOpenedOne": {
+    "message": "Opened 1 time since. "
+  },
+  "popupPageFilledThese": {
+    "message": "This page filled these in — worth a look"
+  },
+  "popupRecapture": {
+    "message": "Recapture"
+  },
+  "popupRemove": {
+    "message": "Remove"
+  },
+  "popupSaveButton": {
+    "message": "Save to Recall"
+  },
+  "popupSaveFailed": {
+    "message": "Failed to save. Your library was not changed."
+  },
+  "popupSaveSeparate": {
+    "message": "Save as a separate entry instead"
+  },
+  "popupSaved": {
+    "message": "Saved to Recall"
+  },
+  "popupSavedAsNew": {
+    "message": "Saved as a new entry"
+  },
+  "popupSavedThisPage": {
+    "message": "You saved this page $1."
+  },
+  "popupSavedWithoutReviewHint": {
+    "message": "Saved straight away because “Review before saving” is off. The name, description and tags came from the page — edit them any time in the library."
+  },
+  "popupScreenshotElsewhere": {
+    "message": "A screenshot from $1 is waiting — open Recall on that page."
+  },
+  "popupSuggestCollection": {
+    "message": "Looks like “$1” — add it?"
+  },
+  "popupTags": {
+    "message": "Tags"
+  },
+  "popupType": {
+    "message": "Type"
+  },
+  "popupUpdate": {
+    "message": "Update"
+  },
+  "popupUpdated": {
+    "message": "Updated in Recall"
+  },
+  "popupVisualContext": {
+    "message": "Visual context"
+  },
+  "searchBigPlaceholder": {
+    "message": "that tool for scraping a site…"
+  },
+  "searchClear": {
+    "message": "Clear the search"
+  },
+  "searchEmptyLibrary": {
+    "message": "Save a page first and it will show up here."
+  },
+  "searchEyebrow": {
+    "message": "Search"
+  },
+  "searchLabel": {
+    "message": "Search your library"
+  },
+  "searchLead": {
+    "message": "Describe what you are after. Recall matches your titles, tags, notes, concepts and addresses — all of it on this device."
+  },
+  "searchMatchedFields": {
+    "message": "matched $1"
+  },
+  "searchMoreInLibrary": {
+    "message": "$1 more in the library"
+  },
+  "searchNoAddress": {
+    "message": "no address"
+  },
+  "searchNoMatch": {
+    "message": "Nothing in your library matches that."
+  },
+  "searchNothingMatched": {
+    "message": "Nothing matched “$1”."
+  },
+  "searchPlaceholder": {
+    "message": "Search your library…"
+  },
+  "searchResultCountMany": {
+    "message": "$1 matches"
+  },
+  "searchResultCountOne": {
+    "message": "1 match"
+  },
+  "searchScopeMany": {
+    "message": "Searching $1 saved pages."
+  },
+  "searchScopeOne": {
+    "message": "Searching 1 saved page."
+  },
+  "searchTitle": {
+    "message": "Name the problem. Recall the path."
+  },
+  "selectionHint": {
+    "message": "Drag to select an area. Press Esc to cancel."
+  },
+  "settingsAlreadyInLibrary": {
+    "message": " All $1 are already in your library."
+  },
+  "settingsAppearanceHeading": {
+    "message": "Appearance"
+  },
+  "settingsAutoBackupHeading": {
+    "message": "Back up on its own"
+  },
+  "settingsAutoBackupHint": {
+    "message": "Writes your whole library to $1 in your downloads folder, once a day, without asking. Recall keeps the $2 most recent files it wrote and deletes its own older ones — it never touches a backup you exported by hand."
+  },
+  "settingsAutoBackupLabel": {
+    "message": "Export a backup every day"
+  },
+  "settingsAutoBackupOff": {
+    "message": "Automatic backups are off. The files already written are left alone."
+  },
+  "settingsAutoBackupOn": {
+    "message": "Automatic backups are on. Today's file is being written now."
+  },
+  "settingsAutoBackupWarning": {
+    "message": "The file is unencrypted JSON and contains everything you saved, including the text and screenshots of pages behind a login. Anything with access to your downloads folder — backup software and sync clients included — can read it. That is the trade for a copy that survives the profile."
+  },
+  "settingsBackupFailed": {
+    "message": "Backup failed."
+  },
+  "settingsBackupRecommended": {
+    "message": "Backup recommended"
+  },
+  "settingsBookmarksHeading": {
+    "message": "Bring in your bookmarks"
+  },
+  "settingsBookmarksLead": {
+    "message": "Recall reads your browser bookmarks once, asks for permission at that moment, and hands the permission back afterwards. Each folder you made becomes a collection. Pages already in your library are matched by address and left alone."
+  },
+  "settingsBookmarksUnreadable": {
+    "message": "Could not read your bookmarks."
+  },
+  "settingsCancel": {
+    "message": "Cancel"
+  },
+  "settingsCaptureHeading": {
+    "message": "Capture"
+  },
+  "settingsCapturedSince": {
+    "message": "· $1 captured since"
+  },
+  "settingsConfirmHint": {
+    "message": "Keep the capture form open so you can edit the suggestions. Turn it off and clicking the Recall icon saves the page straight away, with the name, description and tags the page supplies."
+  },
+  "settingsConfirmLabel": {
+    "message": "Review before saving"
+  },
+  "settingsExportFull": {
+    "message": "Export full backup"
+  },
+  "settingsExported": {
+    "message": "Exported $1 resources"
+  },
+  "settingsImportBookmarks": {
+    "message": "Import browser bookmarks"
+  },
+  "settingsImportCount": {
+    "message": "Import $1"
+  },
+  "settingsImportFailed": {
+    "message": "The import failed. Your library was not changed."
+  },
+  "settingsImportedIntoMany": {
+    "message": " into $1 new collections."
+  },
+  "settingsImportedIntoOne": {
+    "message": " into 1 new collection."
+  },
+  "settingsImportedMany": {
+    "message": "Imported $1 bookmarks"
+  },
+  "settingsImportedOne": {
+    "message": "Imported 1 bookmark"
+  },
+  "settingsLastBackup": {
+    "message": "· last backup $1"
+  },
+  "settingsLead": {
+    "message": "Recall keeps everything in this browser profile. That means nobody else can read it — and that nobody else has a copy if the profile goes away."
+  },
+  "settingsNever": {
+    "message": "never"
+  },
+  "settingsNoBookmarkPermission": {
+    "message": "Recall cannot read your bookmarks without that permission."
+  },
+  "settingsNoDownloadPermission": {
+    "message": "Recall cannot write backup files without that permission."
+  },
+  "settingsNothingToImport": {
+    "message": "Nothing new to import.$1"
+  },
+  "settingsNothingToRestore": {
+    "message": "Nothing new to restore; your library is already up to date.$1"
+  },
+  "settingsOpenFromToolbarBookmarks": {
+    "message": "Open Recall from its toolbar icon to import bookmarks."
+  },
+  "settingsOpenFromToolbarDownloads": {
+    "message": "Open Recall from its toolbar icon to turn this on."
+  },
+  "settingsPlanDuplicates": {
+    "message": " $1 already in your library."
+  },
+  "settingsPlanIntoMany": {
+    "message": "into $1 new collections"
+  },
+  "settingsPlanIntoOne": {
+    "message": "into 1 new collection"
+  },
+  "settingsPlanSkipped": {
+    "message": " $1 skipped — not a web address Recall can open."
+  },
+  "settingsPlanToImport": {
+    "message": "to import"
+  },
+  "settingsPlanUnreviewed": {
+    "message": "They arrive unreviewed: findable straight away, but their titles — which the pages wrote, not you — will not shape your subjects or tag suggestions until you have opened them."
+  },
+  "settingsResourceCountMany": {
+    "message": "$1 resources"
+  },
+  "settingsResourceCountOne": {
+    "message": "1 resource"
+  },
+  "settingsRestoreFrom": {
+    "message": "Restore from backup"
+  },
+  "settingsRestoreHint": {
+    "message": "Restoring merges into what you already have, matching pages by address — it will not create a second copy of something you re-captured."
+  },
+  "settingsRestored": {
+    "message": "Restored — $1 added, $2 updated.$3"
+  },
+  "settingsSchemeDark": {
+    "message": "dark"
+  },
+  "settingsSchemeDarkHint": {
+    "message": "The same palette after dark, whatever the system is set to."
+  },
+  "settingsSchemeDarkName": {
+    "message": "Dark"
+  },
+  "settingsSchemeFootnote": {
+    "message": "Kept per browser profile rather than in your library, so it is not carried into a backup and not restored over the choice you made on another machine."
+  },
+  "settingsSchemeLegend": {
+    "message": "Colour scheme"
+  },
+  "settingsSchemeLight": {
+    "message": "light"
+  },
+  "settingsSchemeLightHint": {
+    "message": "Paper and ink, whatever the system is set to."
+  },
+  "settingsSchemeLightName": {
+    "message": "Light"
+  },
+  "settingsSchemeShowing": {
+    "message": "(showing $1)"
+  },
+  "settingsSchemeShowingSystem": {
+    "message": "(showing $1, from your browser)"
+  },
+  "settingsSchemeSystemHint": {
+    "message": "Changes with your system, including at sunset."
+  },
+  "settingsSchemeSystemName": {
+    "message": "Follow my browser"
+  },
+  "settingsSkippedMany": {
+    "message": "$1 entries were skipped."
+  },
+  "settingsSkippedOne": {
+    "message": "1 entry was skipped."
+  },
+  "settingsStorageGranted": {
+    "message": "This browser has granted that."
+  },
+  "settingsStorageHeading": {
+    "message": "Storage"
+  },
+  "settingsStorageLead": {
+    "message": "Recall asks the browser to mark its data as persistent, so it is not evicted when disk space runs low."
+  },
+  "settingsStorageNearlyFull": {
+    "message": "Storage is nearly full. Export a backup and remove what you no longer need."
+  },
+  "settingsStorageNotGranted": {
+    "message": "This browser has not granted that yet — it usually does once you have used the extension a few times."
+  },
+  "settingsTitle": {
+    "message": "Backup & data"
+  },
+  "settingsUnreadableBackup": {
+    "message": "Could not read that backup."
+  },
+  "settingsUsed": {
+    "message": "Used"
+  },
+  "settingsUsedOf": {
+    "message": "$1 MB of $2 MB"
+  },
+  "settingsYourData": {
+    "message": "Your data"
+  },
+  "sidebarCountMany": {
+    "message": "$1 saved · $2 collections"
+  },
+  "sidebarCountOne": {
+    "message": "$1 saved · 1 collection"
+  },
+  "sortMostViewed": {
+    "message": "Most opened"
+  },
+  "sortOldest": {
+    "message": "Oldest first"
+  },
+  "sortRecent": {
+    "message": "Recently saved"
+  },
+  "sortTitle": {
+    "message": "Title A–Z"
+  },
+  "tagPlaceholder": {
+    "message": "Add a tag…"
+  },
+  "tagRemove": {
+    "message": "Remove $1"
+  },
+  "timeDaysMany": {
+    "message": "$1 days ago"
+  },
+  "timeDaysOne": {
+    "message": "1 day ago"
+  },
+  "timeHoursMany": {
+    "message": "$1 hours ago"
+  },
+  "timeHoursOne": {
+    "message": "1 hour ago"
+  },
+  "timeJustNow": {
+    "message": "just now"
+  },
+  "timeMinutesMany": {
+    "message": "$1 minutes ago"
+  },
+  "timeMinutesOne": {
+    "message": "1 minute ago"
+  },
+  "timeMonthsMany": {
+    "message": "$1 months ago"
+  },
+  "timeMonthsOne": {
+    "message": "1 month ago"
+  },
+  "timeRecently": {
+    "message": "recently"
+  },
+  "timeYearsMany": {
+    "message": "$1 years ago"
+  },
+  "timeYearsOne": {
+    "message": "1 year ago"
+  },
+  "toastBadUrl": {
+    "message": "That URL is not an http or https address."
+  },
+  "toastCouldNotLink": {
+    "message": "Could not change that link."
+  },
+  "toastCouldNotRemove": {
+    "message": "Could not remove that resource."
+  },
+  "toastCouldNotRestore": {
+    "message": "Could not restore it."
+  },
+  "toastCouldNotSave": {
+    "message": "Could not save your changes."
+  },
+  "toastLinkRemoved": {
+    "message": "Link removed"
+  },
+  "toastLinked": {
+    "message": "Linked to “$1”"
+  },
+  "toastNotAWebAddress": {
+    "message": "That entry does not point at a web address. Edit it to fix the link."
+  },
+  "toastRemoved": {
+    "message": "Removed “$1”"
+  },
+  "toastRetypedNote": {
+    "message": ", $1 changed"
+  },
+  "toastSaved": {
+    "message": "Saved"
+  },
+  "toastSavedWithLinks": {
+    "message": "Saved · $1 links added, $2 removed$3"
+  },
+  "toastUndo": {
+    "message": "Undo"
+  },
+  "typeDocument": {
+    "message": "Document / PDF"
+  },
+  "typeDocumentation": {
+    "message": "Documentation"
+  },
+  "typeNote": {
+    "message": "Note"
+  },
+  "typePage": {
+    "message": "Web page"
+  },
+  "typeScript": {
+    "message": "Script / code"
+  },
+  "typeTool": {
+    "message": "Tool / app"
+  }
+}

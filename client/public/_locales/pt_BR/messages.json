@@ -1,0 +1,860 @@
+{
+  "actionTitle": {
+    "message": "Guardar no Recall"
+  },
+  "actionTitleSaved": {
+    "message": "Já está no Recall — $1"
+  },
+  "cardDelete": {
+    "message": "Excluir"
+  },
+  "cardEdit": {
+    "message": "Editar"
+  },
+  "cardKeepLink": {
+    "message": "Guardar esta ligação"
+  },
+  "cardLinkedByYou": {
+    "message": "ligado por você"
+  },
+  "cardMatchedFields": {
+    "message": "correspondeu em $1"
+  },
+  "cardNoDomain": {
+    "message": "sem domínio"
+  },
+  "cardOpen": {
+    "message": "Abrir"
+  },
+  "cardRelatedHeading": {
+    "message": "Relacionados na sua biblioteca"
+  },
+  "cardRemoveLink": {
+    "message": "Remover esta ligação"
+  },
+  "cardSaved": {
+    "message": "· guardado $1"
+  },
+  "cardSharedTerms": {
+    "message": "em comum: $1"
+  },
+  "commandCapture": {
+    "message": "Guardar a página atual no Recall"
+  },
+  "crashBody": {
+    "message": "Nada foi apagado — tudo o que você guardou continua neste aparelho. Faça um backup primeiro e depois recarregue; se recarregar e cair aqui de novo, é esse backup que torna o problema resolvível."
+  },
+  "crashDetails": {
+    "message": "Detalhes técnicos"
+  },
+  "crashExport": {
+    "message": "Exportar um backup"
+  },
+  "crashExportFailed": {
+    "message": "A exportação também falhou. Vale incluir os detalhes abaixo num relato de erro."
+  },
+  "crashHeading": {
+    "message": "O Recall não conseguiu abrir sua biblioteca."
+  },
+  "crashNoDetails": {
+    "message": "Nenhum detalhe foi registrado."
+  },
+  "crashReload": {
+    "message": "Recarregar"
+  },
+  "cueHintMultiline": {
+    "message": "Uma por linha. Pesquisada logo abaixo do título."
+  },
+  "cueHintPopup": {
+    "message": "As palavras que você pesquisaria dentro de seis meses. Têm peso logo abaixo do título."
+  },
+  "cueLabel": {
+    "message": "Quando você vai querer isto de volta?"
+  },
+  "cuePlaceholder": {
+    "message": "na próxima vez que eu configurar um banco de dados"
+  },
+  "dashboardLoadFailed": {
+    "message": "O Recall não conseguiu abrir sua biblioteca."
+  },
+  "dashboardTryAgain": {
+    "message": "Tentar de novo"
+  },
+  "editCancel": {
+    "message": "Cancelar"
+  },
+  "editCollections": {
+    "message": "Coleções"
+  },
+  "editDescription": {
+    "message": "Descrição"
+  },
+  "editLinkPlaceholder": {
+    "message": "Ligar a outra página guardada…"
+  },
+  "editLinkTypeLabel": {
+    "message": "O que $1 é para esta página"
+  },
+  "editLinkedPages": {
+    "message": "Páginas ligadas"
+  },
+  "editLinksHint": {
+    "message": "As ligações valem nos dois sentidos e continuam valendo mesmo que as duas páginas não tenham nenhuma palavra em comum."
+  },
+  "editName": {
+    "message": "Nome"
+  },
+  "editNotes": {
+    "message": "Anotações"
+  },
+  "editNotesPlaceholder": {
+    "message": "Por que vale a pena guardar isto?"
+  },
+  "editNothingElseMatches": {
+    "message": "Nada mais corresponde a “$1”."
+  },
+  "editSave": {
+    "message": "Salvar alterações"
+  },
+  "editSuggested": {
+    "message": "Sugeridas"
+  },
+  "editTags": {
+    "message": "Etiquetas"
+  },
+  "editTitle": {
+    "message": "Editar recurso"
+  },
+  "editType": {
+    "message": "Tipo"
+  },
+  "editUnlink": {
+    "message": "Desligar $1"
+  },
+  "editUrl": {
+    "message": "Endereço"
+  },
+  "editUrlHint": {
+    "message": "Mudar isto muda qual página o Recall reconhece como já guardada."
+  },
+  "emptyBodyEnd": {
+    "message": ". O Recall preenche o título, a descrição e as etiquetas para você."
+  },
+  "emptyBodyStart": {
+    "message": "Abra qualquer página e clique no ícone do Recall na sua barra de ferramentas, ou pressione"
+  },
+  "emptyHint": {
+    "message": "Já guardou uma página? O ícone na barra de ferramentas mostra um ✓ quando você está nela."
+  },
+  "emptyTitle": {
+    "message": "Nada guardado ainda"
+  },
+  "errorAreaTooSmall": {
+    "message": "A área selecionada era pequena demais"
+  },
+  "errorCancelled": {
+    "message": "Cancelado"
+  },
+  "errorNoActiveTab": {
+    "message": "Nenhuma aba ativa para capturar."
+  },
+  "errorNotAllowed": {
+    "message": "Não permitido."
+  },
+  "errorSelectionInProgress": {
+    "message": "Já existe uma seleção em andamento"
+  },
+  "errorTabChanged": {
+    "message": "A aba mudou antes de a captura de tela ser tirada."
+  },
+  "extensionDescription": {
+    "message": "Favoritos que ficam no seu aparelho: guarde uma página com o contexto dela e encontre-a depois descrevendo o que você lembra."
+  },
+  "extensionName": {
+    "message": "Recall"
+  },
+  "filterAllCollections": {
+    "message": "Todas as coleções"
+  },
+  "filterAllSites": {
+    "message": "Todos os sites"
+  },
+  "filterAllTags": {
+    "message": "Todas as etiquetas"
+  },
+  "filterAllTypes": {
+    "message": "Todos os tipos"
+  },
+  "filterCollection": {
+    "message": "Coleção"
+  },
+  "filterCount": {
+    "message": "$1 de $2"
+  },
+  "filterSite": {
+    "message": "Site"
+  },
+  "filterSort": {
+    "message": "Ordenar"
+  },
+  "filterTag": {
+    "message": "Etiqueta"
+  },
+  "filterType": {
+    "message": "Tipo"
+  },
+  "libraryAddCollection": {
+    "message": "Criar coleção"
+  },
+  "libraryClear": {
+    "message": "limpar"
+  },
+  "libraryCollectionCreated": {
+    "message": "“$1” foi criada"
+  },
+  "libraryCollectionRemoved": {
+    "message": "“$1” foi removida — as páginas dela foram mantidas."
+  },
+  "libraryCollections": {
+    "message": "Coleções"
+  },
+  "libraryCountMany": {
+    "message": "$1 páginas guardadas"
+  },
+  "libraryCountOne": {
+    "message": "1 página guardada"
+  },
+  "libraryDeleteCollection": {
+    "message": "Excluir $1"
+  },
+  "libraryDuplicateCollection": {
+    "message": "Você já tem uma coleção com esse nome."
+  },
+  "libraryEyebrow": {
+    "message": "Sua biblioteca"
+  },
+  "libraryFoundBy": {
+    "message": "encontrado por “$1”"
+  },
+  "libraryLead": {
+    "message": "Tudo o que você capturou, com as anotações e etiquetas que você deu. Edite o que quiser aqui — nada fica congelado no momento em que você guardou."
+  },
+  "libraryNewCollection": {
+    "message": "Nome da nova coleção…"
+  },
+  "libraryNoCollections": {
+    "message": "Nenhuma coleção ainda. Crie uma para agrupar páginas relacionadas."
+  },
+  "libraryNoMatch": {
+    "message": "Nada corresponde a esses filtros."
+  },
+  "libraryRecentlyOpened": {
+    "message": "Abertos recentemente"
+  },
+  "librarySearchInstead": {
+    "message": "Pesquisar em vez disso"
+  },
+  "librarySearchInsteadLead": {
+    "message": "Procurando algo específico?"
+  },
+  "libraryShowMore": {
+    "message": "Mostrar mais $1"
+  },
+  "librarySubjects": {
+    "message": "Assuntos que atravessam sua biblioteca"
+  },
+  "linkTypeAlternativeTo": {
+    "message": "Alternativa a"
+  },
+  "linkTypePartOf": {
+    "message": "Parte de"
+  },
+  "linkTypeRelatedTo": {
+    "message": "Relacionado a"
+  },
+  "linkTypeSolves": {
+    "message": "Resolve"
+  },
+  "linkTypeUsedWith": {
+    "message": "Usado com"
+  },
+  "menuSaveLink": {
+    "message": "Guardar este link no Recall"
+  },
+  "menuSavePage": {
+    "message": "Guardar esta página no Recall"
+  },
+  "menuSaveSelection": {
+    "message": "Guardar a seleção no Recall"
+  },
+  "menuSearchSelection": {
+    "message": "Procurar “%s” no Recall"
+  },
+  "navLibrary": {
+    "message": "Biblioteca"
+  },
+  "navSearch": {
+    "message": "Pesquisa"
+  },
+  "navSettings": {
+    "message": "Backup e dados"
+  },
+  "notifyAutoBackupStoppedBody": {
+    "message": "O Recall não tem mais permissão para salvar arquivos, então o backup diário está desligado. Clique aqui para ligá-lo de novo."
+  },
+  "notifyAutoBackupStoppedTitle": {
+    "message": "Recall: os backups automáticos pararam"
+  },
+  "notifyBackupButton": {
+    "message": "Abrir as opções de backup"
+  },
+  "notifyBackupByCount": {
+    "message": "$1 páginas guardadas desde o seu último backup. Clique aqui para exportar um."
+  },
+  "notifyBackupByDate": {
+    "message": "Já faz uma semana desde o seu último backup. Clique aqui para exportar um."
+  },
+  "notifyBackupFailedBody": {
+    "message": "O Recall não conseguiu gravar o backup de hoje. Sua biblioteca está intacta — clique aqui para exportar um à mão."
+  },
+  "notifyBackupFailedTitle": {
+    "message": "Recall: o backup falhou"
+  },
+  "notifyBackupTitle": {
+    "message": "Recall: lembrete de backup"
+  },
+  "notifyLinkRefusedBody": {
+    "message": "Esse link não é um endereço da web, então o Recall não mexeu nele."
+  },
+  "notifyLinkRefusedTitle": {
+    "message": "Recall: nada para guardar"
+  },
+  "notifyScreenshotBody": {
+    "message": "Clique aqui para anexá-la ao que você está guardando."
+  },
+  "notifyScreenshotTitle": {
+    "message": "Captura de tela pronta"
+  },
+  "popupCancel": {
+    "message": "Cancelar"
+  },
+  "popupCaptureArea": {
+    "message": "Capturar uma área"
+  },
+  "popupCaptureFailed": {
+    "message": "Não foi possível iniciar a captura."
+  },
+  "popupCapturedAreaAlt": {
+    "message": "Área capturada"
+  },
+  "popupCapturedFrom": {
+    "message": "Capturada em $1"
+  },
+  "popupClose": {
+    "message": "Fechar"
+  },
+  "popupCollection": {
+    "message": "Coleção"
+  },
+  "popupCouldNotRead": {
+    "message": "Não foi possível ler esta página."
+  },
+  "popupDescription": {
+    "message": "Descrição"
+  },
+  "popupDragToSelect": {
+    "message": "Arraste para selecionar uma área — o Recall vai reabrir com o recorte."
+  },
+  "popupEditsUpdate": {
+    "message": "As edições abaixo atualizam essa entrada em vez de criar uma duplicata."
+  },
+  "popupEmergencyExport": {
+    "message": "Exportação de emergência"
+  },
+  "popupExportFailed": {
+    "message": "A exportação falhou"
+  },
+  "popupExported": {
+    "message": "Exportado"
+  },
+  "popupFooter": {
+    "message": "Tudo fica neste aparelho."
+  },
+  "popupFromSimilarSaves": {
+    "message": "De páginas parecidas que você guardou"
+  },
+  "popupHeadingCapture": {
+    "message": "Capturar"
+  },
+  "popupHeadingExisting": {
+    "message": "Já está no Recall"
+  },
+  "popupLibraryAndSettings": {
+    "message": "Biblioteca e opções"
+  },
+  "popupName": {
+    "message": "Nome"
+  },
+  "popupNameFirst": {
+    "message": "Dê um nome a isto primeiro."
+  },
+  "popupNoCollection": {
+    "message": "Nenhuma coleção"
+  },
+  "popupNoScreenshot": {
+    "message": "Nenhuma captura de tela anexada"
+  },
+  "popupNotAWebAddress": {
+    "message": "Esta entrada não aponta para um endereço da web."
+  },
+  "popupNotes": {
+    "message": "Anotações"
+  },
+  "popupNotesPlaceholder": {
+    "message": "Por que vale a pena guardar isto?"
+  },
+  "popupOpen": {
+    "message": "Abrir"
+  },
+  "popupOpenedMany": {
+    "message": "Aberta $1 vezes desde então. "
+  },
+  "popupOpenedOne": {
+    "message": "Aberta 1 vez desde então. "
+  },
+  "popupPageFilledThese": {
+    "message": "A página preencheu estes campos — vale a pena olhar"
+  },
+  "popupRecapture": {
+    "message": "Capturar de novo"
+  },
+  "popupRemove": {
+    "message": "Remover"
+  },
+  "popupSaveButton": {
+    "message": "Guardar no Recall"
+  },
+  "popupSaveFailed": {
+    "message": "Não foi possível salvar. Sua biblioteca não foi alterada."
+  },
+  "popupSaveSeparate": {
+    "message": "Guardar como uma entrada separada"
+  },
+  "popupSaved": {
+    "message": "Guardado no Recall"
+  },
+  "popupSavedAsNew": {
+    "message": "Guardado como uma nova entrada"
+  },
+  "popupSavedThisPage": {
+    "message": "Você guardou esta página $1."
+  },
+  "popupSavedWithoutReviewHint": {
+    "message": "Guardado na hora porque “Revisar antes de guardar” está desligado. O nome, a descrição e as etiquetas vieram da página — edite-os quando quiser na biblioteca."
+  },
+  "popupScreenshotElsewhere": {
+    "message": "Uma captura de tela de $1 está esperando — abra o Recall naquela página."
+  },
+  "popupSuggestCollection": {
+    "message": "Parece ser “$1” — adicionar?"
+  },
+  "popupTags": {
+    "message": "Etiquetas"
+  },
+  "popupType": {
+    "message": "Tipo"
+  },
+  "popupUpdate": {
+    "message": "Atualizar"
+  },
+  "popupUpdated": {
+    "message": "Atualizado no Recall"
+  },
+  "popupVisualContext": {
+    "message": "Contexto visual"
+  },
+  "searchBigPlaceholder": {
+    "message": "aquela ferramenta para extrair dados de um site…"
+  },
+  "searchClear": {
+    "message": "Limpar a pesquisa"
+  },
+  "searchEmptyLibrary": {
+    "message": "Guarde uma página primeiro e ela vai aparecer aqui."
+  },
+  "searchEyebrow": {
+    "message": "Pesquisa"
+  },
+  "searchLabel": {
+    "message": "Pesquisar na sua biblioteca"
+  },
+  "searchLead": {
+    "message": "Descreva o que você procura. O Recall compara com seus títulos, etiquetas, anotações, conceitos e endereços — tudo neste aparelho."
+  },
+  "searchMatchedFields": {
+    "message": "correspondeu em $1"
+  },
+  "searchMoreInLibrary": {
+    "message": "mais $1 na biblioteca"
+  },
+  "searchNoAddress": {
+    "message": "sem endereço"
+  },
+  "searchNoMatch": {
+    "message": "Nada na sua biblioteca corresponde a isso."
+  },
+  "searchNothingMatched": {
+    "message": "Nada correspondeu a “$1”."
+  },
+  "searchPlaceholder": {
+    "message": "Pesquise na sua biblioteca…"
+  },
+  "searchResultCountMany": {
+    "message": "$1 resultados"
+  },
+  "searchResultCountOne": {
+    "message": "1 resultado"
+  },
+  "searchScopeMany": {
+    "message": "Pesquisando em $1 páginas guardadas."
+  },
+  "searchScopeOne": {
+    "message": "Pesquisando em 1 página guardada."
+  },
+  "searchTitle": {
+    "message": "Diga o problema. Recupere o caminho."
+  },
+  "selectionHint": {
+    "message": "Arraste para selecionar uma área. Pressione Esc para cancelar."
+  },
+  "settingsAlreadyInLibrary": {
+    "message": " Todos os $1 já estão na sua biblioteca."
+  },
+  "settingsAppearanceHeading": {
+    "message": "Aparência"
+  },
+  "settingsAutoBackupHeading": {
+    "message": "Fazer backup por conta própria"
+  },
+  "settingsAutoBackupHint": {
+    "message": "Grava sua biblioteca inteira em $1, na sua pasta de downloads, uma vez por dia, sem perguntar. O Recall mantém os $2 arquivos mais recentes que ele gravou e exclui os próprios mais antigos — ele nunca mexe num backup que você exportou à mão."
+  },
+  "settingsAutoBackupLabel": {
+    "message": "Exportar um backup todos os dias"
+  },
+  "settingsAutoBackupOff": {
+    "message": "Os backups automáticos estão desligados. Os arquivos já gravados não serão mexidos."
+  },
+  "settingsAutoBackupOn": {
+    "message": "Os backups automáticos estão ligados. O arquivo de hoje está sendo gravado agora."
+  },
+  "settingsAutoBackupWarning": {
+    "message": "O arquivo é JSON sem criptografia e contém tudo o que você guardou, incluindo o texto e as capturas de tela de páginas atrás de um login. Qualquer coisa com acesso à sua pasta de downloads — inclusive programas de backup e clientes de sincronização — pode ler. Esse é o preço de uma cópia que sobrevive ao perfil."
+  },
+  "settingsBackupFailed": {
+    "message": "O backup falhou."
+  },
+  "settingsBackupRecommended": {
+    "message": "Backup recomendado"
+  },
+  "settingsBookmarksHeading": {
+    "message": "Traga seus favoritos"
+  },
+  "settingsBookmarksLead": {
+    "message": "O Recall lê os favoritos do seu navegador uma vez, pede permissão naquele momento e devolve a permissão depois. Cada pasta que você criou se torna uma coleção. Páginas que já estão na sua biblioteca são identificadas pelo endereço e não são mexidas."
+  },
+  "settingsBookmarksUnreadable": {
+    "message": "Não foi possível ler seus favoritos."
+  },
+  "settingsCancel": {
+    "message": "Cancelar"
+  },
+  "settingsCaptureHeading": {
+    "message": "Captura"
+  },
+  "settingsCapturedSince": {
+    "message": "· $1 guardados desde então"
+  },
+  "settingsConfirmHint": {
+    "message": "Mantém o formulário de captura aberto para você editar as sugestões. Desligue e clicar no ícone do Recall guarda a página na hora, com o nome, a descrição e as etiquetas que a página fornece."
+  },
+  "settingsConfirmLabel": {
+    "message": "Revisar antes de guardar"
+  },
+  "settingsExportFull": {
+    "message": "Exportar backup completo"
+  },
+  "settingsExported": {
+    "message": "$1 recursos exportados"
+  },
+  "settingsImportBookmarks": {
+    "message": "Importar favoritos do navegador"
+  },
+  "settingsImportCount": {
+    "message": "Importar $1"
+  },
+  "settingsImportFailed": {
+    "message": "A importação falhou. Sua biblioteca não foi alterada."
+  },
+  "settingsImportedIntoMany": {
+    "message": " em $1 novas coleções."
+  },
+  "settingsImportedIntoOne": {
+    "message": " em 1 nova coleção."
+  },
+  "settingsImportedMany": {
+    "message": "$1 favoritos importados"
+  },
+  "settingsImportedOne": {
+    "message": "1 favorito importado"
+  },
+  "settingsLastBackup": {
+    "message": "· último backup $1"
+  },
+  "settingsLead": {
+    "message": "O Recall guarda tudo neste perfil do navegador. Isso significa que mais ninguém pode ler — e que mais ninguém tem uma cópia se o perfil desaparecer."
+  },
+  "settingsNever": {
+    "message": "nunca"
+  },
+  "settingsNoBookmarkPermission": {
+    "message": "O Recall não pode ler seus favoritos sem essa permissão."
+  },
+  "settingsNoDownloadPermission": {
+    "message": "O Recall não pode gravar arquivos de backup sem essa permissão."
+  },
+  "settingsNothingToImport": {
+    "message": "Nada novo para importar.$1"
+  },
+  "settingsNothingToRestore": {
+    "message": "Nada novo para restaurar; sua biblioteca já está atualizada.$1"
+  },
+  "settingsOpenFromToolbarBookmarks": {
+    "message": "Abra o Recall pelo ícone na barra de ferramentas para importar favoritos."
+  },
+  "settingsOpenFromToolbarDownloads": {
+    "message": "Abra o Recall pelo ícone na barra de ferramentas para ligar isto."
+  },
+  "settingsPlanDuplicates": {
+    "message": " $1 já estão na sua biblioteca."
+  },
+  "settingsPlanIntoMany": {
+    "message": "em $1 novas coleções"
+  },
+  "settingsPlanIntoOne": {
+    "message": "em 1 nova coleção"
+  },
+  "settingsPlanSkipped": {
+    "message": " $1 ignorados — não é um endereço da web que o Recall possa abrir."
+  },
+  "settingsPlanToImport": {
+    "message": "para importar"
+  },
+  "settingsPlanUnreviewed": {
+    "message": "Eles chegam sem revisão: já dá para encontrá-los, mas os títulos deles — escritos pelas páginas, não por você — não vão influenciar seus assuntos nem as sugestões de etiquetas até você abri-los."
+  },
+  "settingsResourceCountMany": {
+    "message": "$1 recursos"
+  },
+  "settingsResourceCountOne": {
+    "message": "1 recurso"
+  },
+  "settingsRestoreFrom": {
+    "message": "Restaurar de um backup"
+  },
+  "settingsRestoreHint": {
+    "message": "A restauração se junta ao que você já tem, comparando as páginas pelo endereço — ela não cria uma segunda cópia de algo que você guardou de novo."
+  },
+  "settingsRestored": {
+    "message": "Restaurado — $1 adicionados, $2 atualizados.$3"
+  },
+  "settingsSchemeDark": {
+    "message": "escuro"
+  },
+  "settingsSchemeDarkHint": {
+    "message": "A mesma paleta depois do anoitecer, não importa o que o sistema esteja usando."
+  },
+  "settingsSchemeDarkName": {
+    "message": "Escuro"
+  },
+  "settingsSchemeFootnote": {
+    "message": "Guardado por perfil do navegador, e não na sua biblioteca, então não vai para dentro de um backup nem sobrescreve a escolha que você fez em outra máquina."
+  },
+  "settingsSchemeLegend": {
+    "message": "Esquema de cores"
+  },
+  "settingsSchemeLight": {
+    "message": "claro"
+  },
+  "settingsSchemeLightHint": {
+    "message": "Papel e tinta, não importa o que o sistema esteja usando."
+  },
+  "settingsSchemeLightName": {
+    "message": "Claro"
+  },
+  "settingsSchemeShowing": {
+    "message": "(mostrando $1)"
+  },
+  "settingsSchemeShowingSystem": {
+    "message": "(mostrando $1, do seu navegador)"
+  },
+  "settingsSchemeSystemHint": {
+    "message": "Muda junto com o seu sistema, inclusive ao anoitecer."
+  },
+  "settingsSchemeSystemName": {
+    "message": "Seguir meu navegador"
+  },
+  "settingsSkippedMany": {
+    "message": "$1 entradas foram ignoradas."
+  },
+  "settingsSkippedOne": {
+    "message": "1 entrada foi ignorada."
+  },
+  "settingsStorageGranted": {
+    "message": "Este navegador concedeu isso."
+  },
+  "settingsStorageHeading": {
+    "message": "Armazenamento"
+  },
+  "settingsStorageLead": {
+    "message": "O Recall pede ao navegador para marcar seus dados como persistentes, para que não sejam descartados quando o espaço em disco ficar baixo."
+  },
+  "settingsStorageNearlyFull": {
+    "message": "O armazenamento está quase cheio. Exporte um backup e remova o que você não precisa mais."
+  },
+  "settingsStorageNotGranted": {
+    "message": "Este navegador ainda não concedeu isso — normalmente concede depois que você usa a extensão algumas vezes."
+  },
+  "settingsTitle": {
+    "message": "Backup e dados"
+  },
+  "settingsUnreadableBackup": {
+    "message": "Não foi possível ler esse backup."
+  },
+  "settingsUsed": {
+    "message": "Usado"
+  },
+  "settingsUsedOf": {
+    "message": "$1 MB de $2 MB"
+  },
+  "settingsYourData": {
+    "message": "Seus dados"
+  },
+  "sidebarCountMany": {
+    "message": "$1 guardados · $2 coleções"
+  },
+  "sidebarCountOne": {
+    "message": "$1 guardados · 1 coleção"
+  },
+  "sortMostViewed": {
+    "message": "Mais abertos"
+  },
+  "sortOldest": {
+    "message": "Mais antigos primeiro"
+  },
+  "sortRecent": {
+    "message": "Guardados recentemente"
+  },
+  "sortTitle": {
+    "message": "Título A–Z"
+  },
+  "tagPlaceholder": {
+    "message": "Adicione uma etiqueta…"
+  },
+  "tagRemove": {
+    "message": "Remover $1"
+  },
+  "timeDaysMany": {
+    "message": "há $1 dias"
+  },
+  "timeDaysOne": {
+    "message": "há 1 dia"
+  },
+  "timeHoursMany": {
+    "message": "há $1 horas"
+  },
+  "timeHoursOne": {
+    "message": "há 1 hora"
+  },
+  "timeJustNow": {
+    "message": "agora mesmo"
+  },
+  "timeMinutesMany": {
+    "message": "há $1 minutos"
+  },
+  "timeMinutesOne": {
+    "message": "há 1 minuto"
+  },
+  "timeMonthsMany": {
+    "message": "há $1 meses"
+  },
+  "timeMonthsOne": {
+    "message": "há 1 mês"
+  },
+  "timeRecently": {
+    "message": "recentemente"
+  },
+  "timeYearsMany": {
+    "message": "há $1 anos"
+  },
+  "timeYearsOne": {
+    "message": "há 1 ano"
+  },
+  "toastBadUrl": {
+    "message": "Esse endereço não é um endereço http ou https."
+  },
+  "toastCouldNotLink": {
+    "message": "Não foi possível alterar essa ligação."
+  },
+  "toastCouldNotRemove": {
+    "message": "Não foi possível remover esse recurso."
+  },
+  "toastCouldNotRestore": {
+    "message": "Não foi possível restaurá-lo."
+  },
+  "toastCouldNotSave": {
+    "message": "Não foi possível salvar suas alterações."
+  },
+  "toastLinkRemoved": {
+    "message": "Ligação removida"
+  },
+  "toastLinked": {
+    "message": "Ligado a “$1”"
+  },
+  "toastNotAWebAddress": {
+    "message": "Esta entrada não aponta para um endereço da web. Edite-a para corrigir o link."
+  },
+  "toastRemoved": {
+    "message": "“$1” foi removido"
+  },
+  "toastRetypedNote": {
+    "message": ", $1 alteradas"
+  },
+  "toastSaved": {
+    "message": "Salvo"
+  },
+  "toastSavedWithLinks": {
+    "message": "Salvo · $1 ligações adicionadas, $2 removidas$3"
+  },
+  "toastUndo": {
+    "message": "Desfazer"
+  },
+  "typeDocument": {
+    "message": "Documento / PDF"
+  },
+  "typeDocumentation": {
+    "message": "Documentação"
+  },
+  "typeNote": {
+    "message": "Anotação"
+  },
+  "typePage": {
+    "message": "Página da web"
+  },
+  "typeScript": {
+    "message": "Script / código"
+  },
+  "typeTool": {
+    "message": "Ferramenta / aplicativo"
+  }
+}

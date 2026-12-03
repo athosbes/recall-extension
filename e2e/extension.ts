@@ -60,7 +60,21 @@ export const test = base.extend<ExtensionFixtures>({
       // loads an unpacked extension with a window on screen, so a local run
       // against one of those needs RECALL_E2E_HEADED=1.
       headless: !process.env.RECALL_E2E_HEADED,
-      args: [`--disable-extensions-except=${PACKAGED_EXTENSION}`, `--load-extension=${PACKAGED_EXTENSION}`],
+      args: [
+        `--disable-extensions-except=${PACKAGED_EXTENSION}`,
+        `--load-extension=${PACKAGED_EXTENSION}`,
+        // The UI language, pinned, because `chrome.i18n` takes the catalogue
+        // from it: on a machine whose browser is in Portuguese the extension
+        // renders in Portuguese, and every assertion in these specs is written
+        // in English. The alternative — asserting in whichever language the
+        // developer's browser happens to be in — is not a test.
+        //
+        // `locale` in the context options is not this. That sets
+        // `Accept-Language` and what JavaScript formats dates in; the browser's
+        // own UI language, which is what an extension's strings follow, is this
+        // switch.
+        "--lang=en-US",
+      ],
     });
 
     await use(context);

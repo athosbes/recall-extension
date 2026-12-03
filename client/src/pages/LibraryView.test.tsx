@@ -325,7 +325,11 @@ describe("LibraryView's recently opened row", () => {
       [opened("res_a", "browser testing")],
     );
 
-    await userEvent.setup().click(screen.getByRole("button", { name: /^Playwright/ }));
+    // Scoped to the strip: the card below it now has a title button with the
+    // same name, which is the point of that change — so an unscoped query here
+    // would match two controls and could not say which one was clicked.
+    const section = screen.getByRole("region", { name: "Recently opened" });
+    await userEvent.setup().click(within(section).getByRole("button", { name: /^Playwright/ }));
 
     expect(handlers.onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "res_a" }));
   });
@@ -334,5 +338,56 @@ describe("LibraryView's recently opened row", () => {
     show([makeResource({ id: "res_a", name: "Playwright" })], [], [opened("res_a", "")]);
     expect(recent()[0]).toContain("Playwright");
     expect(recent()[0]).not.toContain("found by");
+  });
+});
+
+// Reaching the list without a mouse. `CardList.test.tsx` covers the key
+// handling on its own; this is the same thing through the real list, where the
+// titles come from ResourceCard and there are other controls between them.
+describe("LibraryView from the keyboard", () => {
+  const title = (name: string) =>
+    screen.getByRole("button", { name: new RegExp(`^${name}$`) }) as HTMLButtonElement;
+
+  it("gives every card's title a control that Enter opens", async () => {
+    const handlers = show([makeResource({ id: "res_a", name: "Playwright" })]);
+
+    const button = title("Playwright");
+    // It was an `h3` with an onClick: no role, no tab stop, no key handler.
+    expect(button.tagName).toBe("BUTTON");
+    expect(button.closest("h3")).not.toBeNull();
+
+    button.focus();
+    await userEvent.setup().keyboard("{Enter}");
+
+    expect(handlers.onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: "res_a" }));
+  });
+
+  it("walks from one card to the next with the arrow keys", async () => {
+    show([
+      makeResource({ id: "res_a", name: "Playwright" }),
+      makeResource({ id: "res_b", name: "Vitest" }),
+      makeResource({ id: "res_c", name: "Postgres" }),
+    ]);
+
+    const user = userEvent.setup();
+    title("Playwright").focus();
+
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(title("Vitest"));
+
+    await user.keyboard("{End}");
+    expect(document.activeElement).toBe(title("Postgres"));
+  });
+
+  // The filters above the list are select menus and a text field, where the
+  // arrows mean what the browser says they mean.
+  it("leaves the arrow keys alone outside the list", async () => {
+    show([makeResource({ id: "res_a", name: "Playwright" })]);
+
+    const field = screen.getByPlaceholderText("New collection name…");
+    field.focus();
+    await userEvent.setup().keyboard("{ArrowDown}");
+
+    expect(document.activeElement).toBe(field);
   });
 });

@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 import type { MemoryRelationship, RelationshipType } from "@/types/memory";
 
 /**
@@ -12,14 +13,21 @@ import type { MemoryRelationship, RelationshipType } from "@/types/memory";
 /** The kind a link is when nobody said. Every link stored before F has it. */
 export const DEFAULT_LINK_TYPE: RelationshipType = "related_to";
 
-/** What each link says: the stored vocabulary, in the order the picker shows. */
-export const LINK_TYPE_LABELS: Record<RelationshipType, string> = {
-  related_to: "Related to",
-  alternative_to: "Alternative to",
-  used_with: "Used with",
-  solves: "Solves",
-  part_of: "Part of",
-};
+/**
+ * What each link says, in the order the picker shows and in the browser's
+ * language. A function rather than a constant because `t` has to be called
+ * when the UI renders, not when this module is first imported — a constant
+ * would freeze the strings before `chrome.i18n` is reachable in some contexts.
+ */
+export function linkTypeLabels(): Record<RelationshipType, string> {
+  return {
+    related_to: t("linkTypeRelatedTo"),
+    alternative_to: t("linkTypeAlternativeTo"),
+    used_with: t("linkTypeUsedWith"),
+    solves: t("linkTypeSolves"),
+    part_of: t("linkTypePartOf"),
+  };
+}
 
 export interface LinkDiff {
   added: string[];

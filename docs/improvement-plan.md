@@ -311,7 +311,47 @@ old backups still contain it.
 
 ## G. One sweep: colour, language, keyboard
 
-**After F. Alone — nothing else should be editing components.**
+**After F. Alone — nothing else should be editing components. Done** — the
+palette is 18 tokens in `index.css` with a light and a dark set, `lib/theme.ts`
+decides which, Settings offers the three choices, `_locales/en` and
+`_locales/pt_BR` hold every string the UI reads, and the list is walkable with
+the arrow keys.
+
+Four things the plan did not say:
+
+- **The sweep had to invent paired tokens, and that is the bug dark mode was
+  hiding.** One `#597c62` was doing two jobs: a green background carrying white
+  text, and green _as_ text on paper. Those move in opposite directions when the
+  scheme flips — the background has to stay dark enough for white, the text has
+  to become light enough to read — so a single value cannot serve both and the
+  sweep produced `moss`/`moss-ink` and `ember`/`ember-ink`. `text-white` stayed
+  a literal, because it only ever sits on those backgrounds and on a scrim, none
+  of which flip. `client/src/test/palette.test.ts` is the check that would have
+  caught the original state: no literal left in a component, every token defined
+  in both schemes and exposed as a utility.
+- **The class has to be written before the stylesheet paints, which rules out
+  React.** An effect runs after the first paint, so a dark profile got one white
+  frame on every popup open. `applyStoredTheme()` runs at module scope in both
+  entry points — and because an MV3 page cannot carry an inline script (the CSP
+  forbids it), even that is a module and therefore deferred. So the tokens also
+  give the dark palette to `:root:not(.light)` under `prefers-color-scheme`,
+  including the template's `--background` and `--foreground`, which is what the
+  body is painted with before anything runs.
+- **`chrome.i18n` means the language is not ours to choose.** Chrome picks the
+  catalogue from its UI language and an extension cannot override it, so there
+  is no language picker and the plan's "strings are English only" is fixed by
+  translating, not by adding a control. Two things follow: `getMessage` answers
+  with an empty string for a key the locale lacks, so `lib/i18n.ts` falls back
+  to the English catalogue rather than rendering nothing; and both packaging
+  scripts had to learn that `_locales` is one of the two underscore names Chrome
+  reserves _for_ you rather than against you — they rejected it until now.
+- **A catalogue rots quietly, so the checks are part of the work.**
+  TypeScript refuses an unknown key, which leaves four holes it cannot see:
+  the second catalogue, the manifest's `__MSG_` fields, the content script's
+  plain JavaScript, and a key nothing uses any more. `lib/i18n.test.ts` covers
+  all four, and `client/src/test/strings.test.ts` fails on a sentence written
+  into a component — because every component test reads English through the
+  fallback, so a half-translated UI would otherwise pass the whole suite.
 
 - **Dark mode does not exist**, despite a `ThemeProvider`. It is wired with
   `switchable: false` and every colour in the app is a literal (`#FBF8F1`,
@@ -329,6 +369,12 @@ old backups still contain it.
 **Done when:** the whole UI renders correctly in both schemes with no literal
 colours left in component files, `pnpm build` produces a `_locales` tree, and
 every action is reachable and visible from the keyboard alone.
+
+**Not verified:** that both schemes look right. The palette is checked by test
+for completeness, not for contrast, and nobody has opened the dark window — the
+e2e suite does not screenshot. The keyboard path is covered by tests for what
+the DOM does; that the focus ring is _visible_ against `wash` and `ember` is a
+judgement a test cannot make either.
 
 ## H. The text of the page
 

@@ -5,11 +5,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ResourceCard } from "@/components/ResourceCard";
+import { CardList } from "@/components/CardList";
 import { createId, repository, sortResources } from "@/lib/memory";
 import { deriveTopics, relatedTo, type Corpus } from "@/lib/relatedness";
-import type { Collection, MemoryResource, ResourceType, SortOrder, ViewHistoryRecord } from "@/types/memory";
+import type { Collection, MemoryResource, SortOrder, ViewHistoryRecord } from "@/types/memory";
 import { recentlyOpened } from "@/lib/history";
 import { relativeTime } from "@/lib/capture";
+import { plural, t, type MessageKey } from "@/lib/i18n";
+import { RESOURCE_TYPES, resourceTypeLabel } from "@/lib/resource-types";
 
 const PAGE_SIZE = 25;
 
@@ -24,14 +27,12 @@ interface Filters {
 
 const NO_FILTERS: Filters = { collection: "all", type: "all", tag: "all", domain: "all", topic: "all" };
 
-const SORTS: { value: SortOrder; label: string }[] = [
-  { value: "recent", label: "Recently saved" },
-  { value: "oldest", label: "Oldest first" },
-  { value: "title", label: "Title A–Z" },
-  { value: "most-viewed", label: "Most opened" },
+const SORTS: { value: SortOrder; label: MessageKey }[] = [
+  { value: "recent", label: "sortRecent" },
+  { value: "oldest", label: "sortOldest" },
+  { value: "title", label: "sortTitle" },
+  { value: "most-viewed", label: "sortMostViewed" },
 ];
-
-const TYPES: ResourceType[] = ["page", "documentation", "tool", "script", "document", "note"];
 
 interface LibraryViewProps {
   resources: MemoryResource[];
@@ -134,7 +135,7 @@ export function LibraryView({
     const name = newCollection.trim();
     if (!name) return;
     if (collections.some((collection) => collection.name.toLowerCase() === name.toLowerCase())) {
-      toast.error("You already have a collection with that name.");
+      toast.error(t("libraryDuplicateCollection"));
       return;
     }
     await repository.putCollection({
@@ -144,19 +145,19 @@ export function LibraryView({
       createdAt: new Date().toISOString(),
     });
     setNewCollection("");
-    toast.success(`Created “${name}”`);
+    toast.success(t("libraryCollectionCreated", name));
   };
 
   const removeCollection = async (collection: Collection) => {
     await repository.deleteCollection(collection.id);
     if (filters.collection === collection.id) setFilter({ collection: "all" });
-    toast.success(`Removed “${collection.name}” — its pages were kept.`);
+    toast.success(t("libraryCollectionRemoved", collection.name));
   };
 
   if (loading) {
     return (
       <div className="flex h-64 items-center justify-center">
-        <Loader2 className="animate-spin text-[#D85A3E]" size={28} />
+        <Loader2 className="animate-spin text-ember-ink" size={28} />
       </div>
     );
   }
@@ -164,23 +165,22 @@ export function LibraryView({
   return (
     <div>
       <header className="mb-8">
-        <p className="mb-2 text-[10px] font-black uppercase tracking-widest text-[#7a8c7b]">Your library</p>
-        <h1 className="mb-3 font-serif text-4xl font-bold tracking-tight">
-          {resources.length} page{resources.length === 1 ? "" : "s"} kept
-        </h1>
-        <p className="max-w-xl text-[#627168]">
-          Everything you have captured, with the notes and tags you gave it. Edit anything here — nothing is
-          frozen at the moment you saved it.
+        <p className="mb-2 text-[10px] font-black uppercase tracking-widest text-ink-faint">
+          {t("libraryEyebrow")}
         </p>
+        <h1 className="mb-3 font-serif text-4xl font-bold tracking-tight">
+          {plural(resources.length, "libraryCountOne", "libraryCountMany")}
+        </h1>
+        <p className="max-w-xl text-ink-soft">{t("libraryLead")}</p>
       </header>
 
       {recent.length > 0 && (
         <section aria-labelledby="recently-opened" className="mb-8">
           <h2
             id="recently-opened"
-            className="mb-3 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-[#7a8c7b]"
+            className="mb-3 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-ink-faint"
           >
-            <History size={12} /> Recently opened
+            <History size={12} /> {t("libraryRecentlyOpened")}
           </h2>
           <ul className="flex flex-wrap gap-2">
             {recent.map(({ resource, query, viewedAt }) => (
@@ -188,13 +188,13 @@ export function LibraryView({
                 <button
                   type="button"
                   onClick={() => onOpen(resource)}
-                  className="group flex max-w-xs items-baseline gap-2 rounded-full border border-[#c9d3c3] bg-white px-3 py-1.5 text-left text-xs text-[#314239] hover:border-[#597c62]"
+                  className="group flex max-w-xs items-baseline gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-left text-xs text-ink hover:border-moss-ink focus-visible:border-moss-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-ink"
                 >
-                  <span className="truncate font-bold group-hover:text-[#597c62]">{resource.name}</span>
-                  <span className="shrink-0 text-[10px] text-[#7a8c7b]">
+                  <span className="truncate font-bold group-hover:text-moss-ink">{resource.name}</span>
+                  <span className="shrink-0 text-[10px] text-ink-faint">
                     {/* The words that found it, which is the part of this the
                         history alone could tell you. */}
-                    {query ? `found by “${query}”` : relativeTime(viewedAt)}
+                    {query ? t("libraryFoundBy", query) : relativeTime(viewedAt)}
                   </span>
                 </button>
               </li>
@@ -203,14 +203,12 @@ export function LibraryView({
         </section>
       )}
 
-      <section className="mb-8 rounded-xl border border-[#c9d3c3] bg-white/40 p-4">
-        <div className="mb-3 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-[#7a8c7b]">
-          <FolderPlus size={12} /> Collections
+      <section className="mb-8 rounded-xl border border-line bg-surface/40 p-4">
+        <div className="mb-3 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-ink-faint">
+          <FolderPlus size={12} /> {t("libraryCollections")}
         </div>
         <div className="mb-3 flex flex-wrap gap-2">
-          {collections.length === 0 && (
-            <p className="text-xs text-[#7a8c7b]">No collections yet. Create one to group related pages.</p>
-          )}
+          {collections.length === 0 && <p className="text-xs text-ink-faint">{t("libraryNoCollections")}</p>}
           {collections.map((collection) => {
             const count = resources.filter((resource) =>
               resource.collectionIds.includes(collection.id),
@@ -218,14 +216,14 @@ export function LibraryView({
             return (
               <span
                 key={collection.id}
-                className="group inline-flex items-center gap-1.5 rounded-full border border-[#c9d3c3] bg-white px-3 py-1 text-xs text-[#597c62]"
+                className="group inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-xs text-moss-ink"
               >
                 {collection.name}
-                <span className="text-[#7a8c7b]">{count}</span>
+                <span className="text-ink-faint">{count}</span>
                 <button
                   type="button"
-                  aria-label={`Delete ${collection.name}`}
-                  className="opacity-0 transition-opacity group-hover:opacity-60 hover:!opacity-100"
+                  aria-label={t("libraryDeleteCollection", collection.name)}
+                  className="rounded opacity-0 transition-opacity group-hover:opacity-60 hover:!opacity-100 focus-visible:!opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-alert-ink"
                   onClick={() => void removeCollection(collection)}
                 >
                   <Trash2 size={11} />
@@ -239,12 +237,13 @@ export function LibraryView({
             value={newCollection}
             onChange={(event) => setNewCollection(event.target.value)}
             onKeyDown={(event) => event.key === "Enter" && void addCollection()}
-            placeholder="New collection name…"
-            className="h-8 border-[#c9d3c3] bg-white/60 text-sm"
+            placeholder={t("libraryNewCollection")}
+            className="h-8 border-line bg-surface/60 text-sm"
           />
           <Button
             size="sm"
-            className="h-8 bg-[#597c62] text-white hover:bg-[#4a6a52]"
+            className="h-8 bg-moss text-white hover:bg-moss-deep"
+            aria-label={t("libraryAddCollection")}
             onClick={() => void addCollection()}
           >
             <Plus size={14} />
@@ -253,9 +252,9 @@ export function LibraryView({
       </section>
 
       {topics.length > 0 && (
-        <section className="mb-8 rounded-xl border border-[#c9d3c3] bg-[#ecf3e9]/30 p-4">
-          <div className="mb-3 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-[#7a8c7b]">
-            <Sparkles size={12} /> Subjects running through your library
+        <section className="mb-8 rounded-xl border border-line bg-wash/30 p-4">
+          <div className="mb-3 flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-ink-faint">
+            <Sparkles size={12} /> {t("librarySubjects")}
           </div>
           <div className="flex flex-wrap gap-2">
             {/* Derived from what you saved, not from the tags you typed. */}
@@ -266,12 +265,12 @@ export function LibraryView({
                 onClick={() => setFilter({ topic: filters.topic === entry.term ? "all" : entry.term })}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors ${
                   filters.topic === entry.term
-                    ? "border-[#D85A3E] bg-[#D85A3E] text-white"
-                    : "border-[#c9d3c3] bg-white text-[#597c62] hover:border-[#597c62]"
+                    ? "border-ember-ink bg-ember text-white"
+                    : "border-line bg-surface text-moss-ink hover:border-moss-ink"
                 }`}
               >
                 {entry.term}
-                <span className={filters.topic === entry.term ? "text-white/70" : "text-[#7a8c7b]"}>
+                <span className={filters.topic === entry.term ? "text-white/70" : "text-ink-faint"}>
                   {entry.size}
                 </span>
               </button>
@@ -280,9 +279,9 @@ export function LibraryView({
               <button
                 type="button"
                 onClick={() => setFilter({ topic: "all" })}
-                className="text-xs text-[#7a8c7b] underline hover:text-[#D85A3E]"
+                className="text-xs text-ink-faint underline hover:text-ember-ink"
               >
-                clear
+                {t("libraryClear")}
               </button>
             )}
           </div>
@@ -290,10 +289,10 @@ export function LibraryView({
       )}
 
       <div className="mb-6 flex flex-wrap items-center gap-3">
-        <FilterSelect value={sort} onChange={(value) => setSort(value as SortOrder)} label="Sort">
+        <FilterSelect value={sort} onChange={(value) => setSort(value as SortOrder)} label={t("filterSort")}>
           {SORTS.map((option) => (
             <SelectItem key={option.value} value={option.value}>
-              {option.label}
+              {t(option.label)}
             </SelectItem>
           ))}
         </FilterSelect>
@@ -302,9 +301,9 @@ export function LibraryView({
           <FilterSelect
             value={filters.collection}
             onChange={(value) => setFilter({ collection: value })}
-            label="Collection"
+            label={t("filterCollection")}
           >
-            <SelectItem value="all">All collections</SelectItem>
+            <SelectItem value="all">{t("filterAllCollections")}</SelectItem>
             {collections.map((collection) => (
               <SelectItem key={collection.id} value={collection.id}>
                 {collection.name}
@@ -313,18 +312,26 @@ export function LibraryView({
           </FilterSelect>
         )}
 
-        <FilterSelect value={filters.type} onChange={(value) => setFilter({ type: value })} label="Type">
-          <SelectItem value="all">All types</SelectItem>
-          {TYPES.map((option) => (
-            <SelectItem key={option} value={option}>
-              {option}
+        <FilterSelect
+          value={filters.type}
+          onChange={(value) => setFilter({ type: value })}
+          label={t("filterType")}
+        >
+          <SelectItem value="all">{t("filterAllTypes")}</SelectItem>
+          {RESOURCE_TYPES.map(({ value }) => (
+            <SelectItem key={value} value={value}>
+              {resourceTypeLabel(value)}
             </SelectItem>
           ))}
         </FilterSelect>
 
         {tags.length > 0 && (
-          <FilterSelect value={filters.tag} onChange={(value) => setFilter({ tag: value })} label="Tag">
-            <SelectItem value="all">All tags</SelectItem>
+          <FilterSelect
+            value={filters.tag}
+            onChange={(value) => setFilter({ tag: value })}
+            label={t("filterTag")}
+          >
+            <SelectItem value="all">{t("filterAllTags")}</SelectItem>
             {tags.map((option) => (
               <SelectItem key={option} value={option}>
                 #{option}
@@ -337,9 +344,9 @@ export function LibraryView({
           <FilterSelect
             value={filters.domain}
             onChange={(value) => setFilter({ domain: value })}
-            label="Site"
+            label={t("filterSite")}
           >
-            <SelectItem value="all">All sites</SelectItem>
+            <SelectItem value="all">{t("filterAllSites")}</SelectItem>
             {domains.map((option) => (
               <SelectItem key={option} value={option}>
                 {option}
@@ -349,8 +356,8 @@ export function LibraryView({
         )}
 
         {filtered.length !== resources.length && (
-          <span className="text-xs text-[#7a8c7b]">
-            {filtered.length} of {resources.length}
+          <span className="text-xs text-ink-faint">
+            {t("filterCount", filtered.length, resources.length)}
           </span>
         )}
       </div>
@@ -358,12 +365,12 @@ export function LibraryView({
       {resources.length === 0 ? (
         <EmptyLibrary />
       ) : filtered.length === 0 ? (
-        <div className="rounded-xl border-2 border-dashed border-[#c9d3c3] bg-white/30 py-12 text-center">
-          <p className="text-[#7a8c7b]">Nothing matches those filters.</p>
+        <div className="rounded-xl border-2 border-dashed border-line bg-surface/30 py-12 text-center">
+          <p className="text-ink-faint">{t("libraryNoMatch")}</p>
         </div>
       ) : (
         <>
-          <div className="space-y-6">
+          <CardList>
             {page.map((resource) => (
               <ResourceCard
                 key={resource.id}
@@ -377,24 +384,27 @@ export function LibraryView({
                 onToggleLink={onToggleLink}
               />
             ))}
-          </div>
+          </CardList>
 
           {visible < filtered.length && (
             <div className="mt-8 text-center">
               <Button
                 variant="outline"
-                className="border-[#c9d3c3] text-[#7a8c7b]"
+                className="border-line text-ink-faint"
                 onClick={() => setVisible((current) => current + PAGE_SIZE)}
               >
-                Show {Math.min(PAGE_SIZE, filtered.length - visible)} more
+                {t("libraryShowMore", Math.min(PAGE_SIZE, filtered.length - visible))}
               </Button>
             </div>
           )}
 
-          <p className="mt-8 text-center text-xs text-[#7a8c7b]">
-            Looking for something specific?{" "}
-            <button className="underline hover:text-[#D85A3E]" onClick={() => onSearch("")}>
-              Search instead
+          <p className="mt-8 text-center text-xs text-ink-faint">
+            {t("librarySearchInsteadLead")}{" "}
+            <button
+              className="rounded underline hover:text-ember-ink focus-visible:text-ember-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-ink"
+              onClick={() => onSearch("")}
+            >
+              {t("librarySearchInstead")}
             </button>
           </p>
         </>
@@ -416,10 +426,7 @@ function FilterSelect({
 }) {
   return (
     <Select value={value} onValueChange={onChange}>
-      <SelectTrigger
-        aria-label={label}
-        className="h-8 w-auto min-w-[9rem] border-[#c9d3c3] bg-white/60 text-xs"
-      >
+      <SelectTrigger aria-label={label} className="h-8 w-auto min-w-[9rem] border-line bg-surface/60 text-xs">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>{children}</SelectContent>
@@ -429,18 +436,16 @@ function FilterSelect({
 
 function EmptyLibrary() {
   return (
-    <div className="rounded-xl border-2 border-dashed border-[#c9d3c3] bg-white/30 px-6 py-16 text-center">
-      <h3 className="mb-2 font-serif text-2xl font-bold">Nothing saved yet</h3>
-      <p className="mx-auto mb-6 max-w-md text-sm leading-relaxed text-[#627168]">
-        Open any page and click the Recall icon in your toolbar, or press{" "}
-        <kbd className="rounded border border-[#c9d3c3] bg-white px-1.5 py-0.5 text-[11px]">Ctrl</kbd>{" "}
-        <kbd className="rounded border border-[#c9d3c3] bg-white px-1.5 py-0.5 text-[11px]">Shift</kbd>{" "}
-        <kbd className="rounded border border-[#c9d3c3] bg-white px-1.5 py-0.5 text-[11px]">S</kbd>. Recall
-        fills in the title, description and tags for you.
+    <div className="rounded-xl border-2 border-dashed border-line bg-surface/30 px-6 py-16 text-center">
+      <h3 className="mb-2 font-serif text-2xl font-bold">{t("emptyTitle")}</h3>
+      <p className="mx-auto mb-6 max-w-md text-sm leading-relaxed text-ink-soft">
+        {t("emptyBodyStart")}{" "}
+        <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 text-[11px]">Ctrl</kbd>{" "}
+        <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 text-[11px]">Shift</kbd>{" "}
+        <kbd className="rounded border border-line bg-surface px-1.5 py-0.5 text-[11px]">S</kbd>
+        {t("emptyBodyEnd")}
       </p>
-      <p className="text-xs text-[#7a8c7b]">
-        Already saved a page? The toolbar icon shows a ✓ when you are on it.
-      </p>
+      <p className="text-xs text-ink-faint">{t("emptyHint")}</p>
     </div>
   );
 }

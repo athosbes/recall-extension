@@ -11,6 +11,10 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "client", "src"),
+      // The message catalogues are read from two places: Chrome loads them from
+      // the package's `_locales` tree, and `lib/i18n.ts` imports the English
+      // one as its fallback. One copy, aliased, rather than two that drift.
+      "@locales": path.resolve(import.meta.dirname, "client", "public", "_locales"),
     },
   },
   envDir: path.resolve(import.meta.dirname),

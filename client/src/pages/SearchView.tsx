@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { ResourceCard } from "@/components/ResourceCard";
+import { CardList } from "@/components/CardList";
 import { searchMemory } from "@/lib/retrieval";
+import { plural, t } from "@/lib/i18n";
 import { repository } from "@/lib/memory";
 import type { Collection, MemoryResource, SearchResult } from "@/types/memory";
 
@@ -56,43 +58,40 @@ export function SearchView({
   return (
     <div>
       <header className="mb-8">
-        <p className="mb-2 text-[10px] font-black uppercase tracking-widest text-[#7a8c7b]">Search</p>
-        <h1 className="mb-3 font-serif text-4xl font-bold tracking-tight">
-          Name the problem. Recall the path.
-        </h1>
-        <p className="max-w-xl text-[#627168]">
-          Describe what you are after. Recall matches your titles, tags, notes, concepts and addresses — all
-          of it on this device.
+        <p className="mb-2 text-[10px] font-black uppercase tracking-widest text-ink-faint">
+          {t("searchEyebrow")}
         </p>
+        <h1 className="mb-3 font-serif text-4xl font-bold tracking-tight">{t("searchTitle")}</h1>
+        <p className="max-w-xl text-ink-soft">{t("searchLead")}</p>
       </header>
 
       <div className="relative mb-10">
-        <div className="absolute left-4 top-1/2 -translate-y-1/2 text-[#7a8c7b]">
+        <div className="absolute left-4 top-1/2 -translate-y-1/2 text-ink-faint">
           <Search size={22} />
         </div>
         <Input
           autoFocus
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
-          placeholder="that tool for scraping a site…"
-          className="rounded-xl border-[#c9d3c3] bg-white py-7 pl-14 text-lg shadow-sm focus-visible:ring-[#D85A3E]"
+          placeholder={t("searchBigPlaceholder")}
+          className="rounded-xl border-line bg-surface py-7 pl-14 text-lg shadow-sm focus-visible:ring-ember-ink"
         />
       </div>
 
       {!query.trim() ? (
-        <p className="text-sm text-[#7a8c7b]">
+        <p className="text-sm text-ink-faint">
           {resources.length
-            ? `Searching ${resources.length} saved page${resources.length === 1 ? "" : "s"}.`
-            : "Save a page first and it will show up here."}
+            ? plural(resources.length, "searchScopeOne", "searchScopeMany")
+            : t("searchEmptyLibrary")}
         </p>
       ) : results.length === 0 ? (
-        <div className="rounded-xl border-2 border-dashed border-[#c9d3c3] bg-white/30 py-12 text-center">
-          <p className="text-[#7a8c7b]">Nothing matched “{query}”.</p>
+        <div className="rounded-xl border-2 border-dashed border-line bg-surface/30 py-12 text-center">
+          <p className="text-ink-faint">{t("searchNothingMatched", query)}</p>
         </div>
       ) : (
-        <div className="space-y-6">
-          <p className="text-xs uppercase tracking-widest text-[#7a8c7b]">
-            {results.length} match{results.length === 1 ? "" : "es"}
+        <CardList>
+          <p className="text-xs uppercase tracking-widest text-ink-faint">
+            {plural(results.length, "searchResultCountOne", "searchResultCountMany")}
           </p>
           {results.map((result) => (
             <ResourceCard
@@ -106,7 +105,7 @@ export function SearchView({
               onDelete={onDelete}
             />
           ))}
-        </div>
+        </CardList>
       )}
     </div>
   );

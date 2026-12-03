@@ -1,6 +1,7 @@
 // Copies the Vite output into a folder that Chrome will accept as an unpacked
 // extension, then verifies it. Chrome rejects any path segment starting with
-// "_", so that is checked rather than assumed.
+// "_" apart from the two it reserves for itself, so that is checked rather
+// than assumed.
 import { cp, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,14 +10,25 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const source = path.join(root, "dist", "public");
 const release = path.join(root, "dist", "recall-chromium-extension");
 
+// Chrome reserves names beginning with "_" for itself, with two exceptions it
+// defines: `_locales`, which is where it insists the message catalogues live,
+// and `_metadata`, which it writes into an installed extension itself. So the
+// check cannot be "no underscore anywhere" — it has to allow those two at the
+// package root, and only there.
+const ALLOWED_RESERVED = new Set(["_locales", "_metadata"]);
+
 async function findReservedNames(directory) {
   const reserved = [];
   const pending = [directory];
   while (pending.length) {
     const current = pending.pop();
+    const atRoot = current === directory;
     for (const entry of await readdir(current, { withFileTypes: true })) {
       const target = path.join(current, entry.name);
-      if (entry.name.startsWith("_")) reserved.push(path.relative(directory, target));
+      const allowed = atRoot && ALLOWED_RESERVED.has(entry.name);
+      if (entry.name.startsWith("_") && !allowed) reserved.push(path.relative(directory, target));
+      // Nothing inside `_locales` may start with "_" either, so it is walked
+      // like any other folder.
       if (entry.isDirectory()) pending.push(target);
     }
   }

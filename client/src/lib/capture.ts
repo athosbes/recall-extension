@@ -1,4 +1,5 @@
 import type { MemoryResource, ResourceType } from "@/types/memory";
+import { plural, t } from "@/lib/i18n";
 import { clampText, createId, LIMITS } from "@/lib/memory";
 import { domainOf, normalizeUrl } from "@/lib/url";
 
@@ -121,22 +122,22 @@ export function formatCues(cues: string[]): string {
 /** "3 days ago" style label for a timestamp. */
 export function relativeTime(iso: string): string {
   const elapsed = Date.now() - new Date(iso).getTime();
-  if (!Number.isFinite(elapsed)) return "recently";
+  if (!Number.isFinite(elapsed)) return t("timeRecently");
 
   const minutes = Math.round(elapsed / 60000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+  if (minutes < 1) return t("timeJustNow");
+  if (minutes < 60) return plural(minutes, "timeMinutesOne", "timeMinutesMany");
 
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+  if (hours < 24) return plural(hours, "timeHoursOne", "timeHoursMany");
 
   const days = Math.round(hours / 24);
-  if (days < 30) return `${days} day${days === 1 ? "" : "s"} ago`;
+  if (days < 30) return plural(days, "timeDaysOne", "timeDaysMany");
 
   const months = Math.round(days / 30);
-  if (months < 12) return `${months} month${months === 1 ? "" : "s"} ago`;
+  if (months < 12) return plural(months, "timeMonthsOne", "timeMonthsMany");
 
-  return `${Math.round(months / 12)} year${Math.round(months / 12) === 1 ? "" : "s"} ago`;
+  return plural(Math.round(months / 12), "timeYearsOne", "timeYearsMany");
 }
 
 /** Downloads a JSON payload as a file. */

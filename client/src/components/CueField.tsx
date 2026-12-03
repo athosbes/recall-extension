@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { formatCues, parseCues } from "@/lib/capture";
+import { t } from "@/lib/i18n";
 
 interface CueFieldProps {
   id: string;
@@ -28,8 +29,8 @@ interface CueFieldProps {
   hint?: string;
 }
 
-export const CUE_LABEL = "When would you want this back?";
-const PLACEHOLDER = "next time I set up a database";
+/** The question, for the two forms that ask it and for the tests that find it. */
+export const cueLabel = () => t("cueLabel");
 
 export function CueField({ id, value, onChange, multiline = false, hint }: CueFieldProps) {
   const [text, setText] = useState(() => formatCues(value));
@@ -41,25 +42,25 @@ export function CueField({ id, value, onChange, multiline = false, hint }: CueFi
 
   return (
     <div className="space-y-2">
-      <Label htmlFor={id}>{CUE_LABEL}</Label>
+      <Label htmlFor={id}>{cueLabel()}</Label>
       {multiline ? (
         <Textarea
           id={id}
           value={text}
           onChange={(event) => handle(event.target.value)}
-          className="h-20 border-[#c9d3c3] bg-white/60"
-          placeholder={PLACEHOLDER}
+          className="h-20 border-line bg-surface/60"
+          placeholder={t("cuePlaceholder")}
         />
       ) : (
         <Input
           id={id}
           value={text}
           onChange={(event) => handle(event.target.value)}
-          className="border-[#c9d3c3] bg-white/50 placeholder:text-[#7a8c7b]"
-          placeholder={PLACEHOLDER}
+          className="border-line bg-surface/50 placeholder:text-ink-faint"
+          placeholder={t("cuePlaceholder")}
         />
       )}
-      {hint && <p className="text-[10px] text-[#7a8c7b]">{hint}</p>}
+      {hint && <p className="text-[10px] text-ink-faint">{hint}</p>}
     </div>
   );
 }

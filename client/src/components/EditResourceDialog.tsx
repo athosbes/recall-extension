@@ -8,19 +8,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { TagInput } from "@/components/TagInput";
 import type { Collection, MemoryResource, RelationshipType, ResourceType } from "@/types/memory";
 import { relatedTo, type Corpus } from "@/lib/relatedness";
-import { DEFAULT_LINK_TYPE, LINK_TYPE_LABELS } from "@/lib/links";
+import { DEFAULT_LINK_TYPE, linkTypeLabels } from "@/lib/links";
+import { t } from "@/lib/i18n";
+import { RESOURCE_TYPES } from "@/lib/resource-types";
 import { domainOf } from "@/lib/url";
 import { CueField } from "@/components/CueField";
 import { Link2, Loader2, Search, X } from "lucide-react";
-
-const RESOURCE_TYPES: { value: ResourceType; label: string }[] = [
-  { value: "page", label: "Web page" },
-  { value: "documentation", label: "Documentation" },
-  { value: "tool", label: "Tool / app" },
-  { value: "script", label: "Script / code" },
-  { value: "document", label: "Document / PDF" },
-  { value: "note", label: "Note" },
-];
 
 interface EditResourceDialogProps {
   resource: MemoryResource | undefined;
@@ -132,46 +125,44 @@ export function EditResourceDialog({
 
   return (
     <Dialog open={Boolean(resource)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto bg-[#FBF8F1] sm:max-w-lg">
+      <DialogContent className="max-h-[85vh] overflow-y-auto bg-paper sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="font-serif text-2xl">Edit resource</DialogTitle>
+          <DialogTitle className="font-serif text-2xl">{t("editTitle")}</DialogTitle>
         </DialogHeader>
 
         <div className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="edit-name">Name</Label>
+            <Label htmlFor="edit-name">{t("editName")}</Label>
             <Input
               id="edit-name"
               value={draft.name}
               onChange={(event) => update({ name: event.target.value })}
-              className="border-[#c9d3c3] bg-white/60"
+              className="border-line bg-surface/60"
             />
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="edit-url">URL</Label>
+            <Label htmlFor="edit-url">{t("editUrl")}</Label>
             <Input
               id="edit-url"
               value={draft.url ?? ""}
               onChange={(event) => update({ url: event.target.value })}
               placeholder="https://…"
-              className="border-[#c9d3c3] bg-white/60"
+              className="border-line bg-surface/60"
             />
-            <p className="text-[10px] text-[#7a8c7b]">
-              Changing this changes which page Recall recognises as already saved.
-            </p>
+            <p className="text-[10px] text-ink-faint">{t("editUrlHint")}</p>
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="edit-type">Type</Label>
+            <Label htmlFor="edit-type">{t("editType")}</Label>
             <Select value={draft.type} onValueChange={(value) => update({ type: value as ResourceType })}>
-              <SelectTrigger id="edit-type" className="border-[#c9d3c3] bg-white/60">
+              <SelectTrigger id="edit-type" className="border-line bg-surface/60">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {RESOURCE_TYPES.map((option) => (
                   <SelectItem key={option.value} value={option.value}>
-                    {option.label}
+                    {t(option.label)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -179,23 +170,23 @@ export function EditResourceDialog({
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="edit-description">Description</Label>
+            <Label htmlFor="edit-description">{t("editDescription")}</Label>
             <Textarea
               id="edit-description"
               value={draft.description}
               onChange={(event) => update({ description: event.target.value })}
-              className="h-20 border-[#c9d3c3] bg-white/60"
+              className="h-20 border-line bg-surface/60"
             />
           </div>
 
           <div className="space-y-2">
-            <Label>Tags</Label>
+            <Label>{t("editTags")}</Label>
             <TagInput value={draft.tags} onChange={(tags) => update({ tags })} />
           </div>
 
           {collections.length > 0 && (
             <div className="space-y-2">
-              <Label>Collections</Label>
+              <Label>{t("editCollections")}</Label>
               <div className="flex flex-wrap gap-2">
                 {collections.map((collection) => {
                   const active = draft.collectionIds.includes(collection.id);
@@ -212,8 +203,8 @@ export function EditResourceDialog({
                       }
                       className={`rounded-full border px-3 py-1 text-xs transition-colors ${
                         active
-                          ? "border-[#597c62] bg-[#ecf3e9] text-[#597c62]"
-                          : "border-[#c9d3c3] text-[#7a8c7b] hover:border-[#597c62]"
+                          ? "border-moss-ink bg-wash text-moss-ink"
+                          : "border-line text-ink-faint hover:border-moss-ink"
                       }`}
                     >
                       {collection.name}
@@ -225,13 +216,13 @@ export function EditResourceDialog({
           )}
 
           <div className="space-y-2">
-            <Label htmlFor="edit-notes">Notes</Label>
+            <Label htmlFor="edit-notes">{t("editNotes")}</Label>
             <Textarea
               id="edit-notes"
               value={draft.notes}
               onChange={(event) => update({ notes: event.target.value })}
-              className="h-28 border-[#c9d3c3] bg-white/60"
-              placeholder="Why is this worth keeping?"
+              className="h-28 border-line bg-surface/60"
+              placeholder={t("editNotesPlaceholder")}
             />
           </div>
 
@@ -241,20 +232,20 @@ export function EditResourceDialog({
             value={draft.whenToRemember}
             onChange={(whenToRemember) => update({ whenToRemember })}
             multiline
-            hint="One per line. Searched just under the title."
+            hint={t("cueHintMultiline")}
           />
 
           <div className="space-y-2">
-            <Label htmlFor="edit-link-search">Linked pages</Label>
+            <Label htmlFor="edit-link-search">{t("editLinkedPages")}</Label>
 
             {linked.length > 0 && (
               <ul className="space-y-1">
                 {linked.map((entry) => (
                   <li
                     key={entry.id}
-                    className="flex items-center gap-2 rounded-md border border-[#c9d3c3] bg-white/60 px-2.5 py-1.5 text-xs"
+                    className="flex items-center gap-2 rounded-md border border-line bg-surface/60 px-2.5 py-1.5 text-xs"
                   >
-                    <Link2 size={12} className="shrink-0 text-[#597c62]" />
+                    <Link2 size={12} className="shrink-0 text-moss-ink" />
                     <span className="min-w-0 flex-1 truncate" title={entry.name}>
                       {entry.name}
                     </span>
@@ -263,13 +254,13 @@ export function EditResourceDialog({
                       onValueChange={(value) => retypeLink(entry.id, value as RelationshipType)}
                     >
                       <SelectTrigger
-                        aria-label={`What ${entry.name} is to this page`}
-                        className="h-7 w-[9.5rem] shrink-0 border-[#c9d3c3] bg-white/60 text-[11px]"
+                        aria-label={t("editLinkTypeLabel", entry.name)}
+                        className="h-7 w-[9.5rem] shrink-0 border-line bg-surface/60 text-[11px]"
                       >
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {Object.entries(LINK_TYPE_LABELS).map(([value, label]) => (
+                        {Object.entries(linkTypeLabels()).map(([value, label]) => (
                           <SelectItem key={value} value={value} className="text-xs">
                             {label}
                           </SelectItem>
@@ -278,8 +269,8 @@ export function EditResourceDialog({
                     </Select>
                     <button
                       type="button"
-                      aria-label={`Unlink ${entry.name}`}
-                      className="shrink-0 text-[#7a8c7b] hover:text-red-500"
+                      aria-label={t("editUnlink", entry.name)}
+                      className="shrink-0 text-ink-faint hover:text-alert-ink"
                       onClick={() => removeLink(entry.id)}
                     >
                       <X size={12} />
@@ -290,21 +281,21 @@ export function EditResourceDialog({
             )}
 
             <div className="relative">
-              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#7a8c7b]" />
+              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint" />
               <Input
                 id="edit-link-search"
                 value={linkQuery}
                 onChange={(event) => setLinkQuery(event.target.value)}
-                placeholder="Link to another saved page…"
-                className="border-[#c9d3c3] bg-white/60 pl-8 text-sm"
+                placeholder={t("editLinkPlaceholder")}
+                className="border-line bg-surface/60 pl-8 text-sm"
               />
             </div>
 
             {candidates.length > 0 ? (
-              <ul className="max-h-40 space-y-0.5 overflow-y-auto rounded-md border border-dashed border-[#c9d3c3] p-1">
+              <ul className="max-h-40 space-y-0.5 overflow-y-auto rounded-md border border-dashed border-line p-1">
                 {!linkQuery.trim() && (
-                  <li className="px-1.5 py-1 text-[10px] uppercase tracking-widest text-[#7a8c7b]">
-                    Suggested
+                  <li className="px-1.5 py-1 text-[10px] uppercase tracking-widest text-ink-faint">
+                    {t("editSuggested")}
                   </li>
                 )}
                 {candidates.map((entry) => (
@@ -312,13 +303,13 @@ export function EditResourceDialog({
                     <button
                       type="button"
                       onClick={() => addLink(entry.id)}
-                      className="flex w-full items-center gap-2 rounded px-1.5 py-1.5 text-left text-xs hover:bg-[#ecf3e9]"
+                      className="flex w-full items-center gap-2 rounded px-1.5 py-1.5 text-left text-xs hover:bg-wash focus-visible:bg-wash focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-moss-ink"
                     >
                       <span className="min-w-0 flex-1 truncate" title={entry.name}>
                         {entry.name}
                       </span>
-                      <span className="shrink-0 text-[10px] text-[#7a8c7b]">
-                        {entry.source?.domain || "no domain"}
+                      <span className="shrink-0 text-[10px] text-ink-faint">
+                        {entry.source?.domain || t("cardNoDomain")}
                       </span>
                     </button>
                   </li>
@@ -326,28 +317,26 @@ export function EditResourceDialog({
               </ul>
             ) : (
               linkQuery.trim() && (
-                <p className="px-1 text-xs text-[#7a8c7b]">Nothing else matches “{linkQuery.trim()}”.</p>
+                <p className="px-1 text-xs text-ink-faint">{t("editNothingElseMatches", linkQuery.trim())}</p>
               )
             )}
 
-            <p className="text-[10px] text-[#7a8c7b]">
-              Links work both ways and survive regardless of whether the two pages share any words.
-            </p>
+            <p className="text-[10px] text-ink-faint">{t("editLinksHint")}</p>
           </div>
         </div>
 
         <DialogFooter>
           <Button
             variant="outline"
-            className="border-[#c9d3c3] text-[#7a8c7b]"
+            className="border-line text-ink-faint"
             onClick={onClose}
             disabled={saving}
           >
-            Cancel
+            {t("editCancel")}
           </Button>
-          <Button className="bg-[#D85A3E] text-white hover:bg-[#c44d32]" onClick={submit} disabled={saving}>
+          <Button className="bg-ember text-white hover:bg-ember-deep" onClick={submit} disabled={saving}>
             {saving && <Loader2 size={16} className="mr-2 animate-spin" />}
-            Save changes
+            {t("editSave")}
           </Button>
         </DialogFooter>
       </DialogContent>

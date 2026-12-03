@@ -95,6 +95,8 @@ Then load `dist/recall-chromium-extension` as an unpacked extension.
 | Say why you kept something       | **When would you want this back?** in the capture form, or in the edit dialog later                                                  |
 | Say what a link means            | Edit a page → **Linked pages** → the picker beside each one                                                                          |
 | Get back to what you just read   | The **Recently opened** row at the top of the library                                                                                |
+| Move through the library         | <kbd>Tab</kbd> to a page's title, then <kbd>↑</kbd> <kbd>↓</kbd> between pages, <kbd>Home</kbd> / <kbd>End</kbd> for either end      |
+| Choose light or dark             | **Library & settings** → **Backup & data** → **Appearance** — or leave it following your browser                                     |
 | Open the library                 | The **Library & settings** link at the bottom of the popup                                                                           |
 | Check if a page is saved         | The ✓ badge on the toolbar icon                                                                                                      |
 
@@ -182,6 +184,26 @@ from the library if you want to.
 
 ---
 
+## Language and appearance
+
+Recall ships English and Brazilian Portuguese (`client/public/_locales`). The
+language is the browser's, not a setting: Chrome picks the catalogue from its UI
+language and an extension cannot override it, so there is deliberately no
+language picker. A key missing from your locale falls back to English rather
+than to an empty string.
+
+The colour scheme _is_ a setting, with three values — follow the browser (the
+default), light, dark. It is kept in `localStorage` rather than in your library,
+for two reasons: it has to be read before the first paint, and it is a
+per-device preference that should not travel in a backup or overwrite the choice
+you made on another machine.
+
+Every action is reachable from the keyboard: each card's title is a button,
+<kbd>↑</kbd> and <kbd>↓</kbd> move between cards, and the row actions appear on
+focus as well as on hover.
+
+---
+
 ## Development
 
 ```bash
@@ -197,6 +219,12 @@ pnpm validate:manifest    # the checks Chrome performs, with readable errors
 pnpm zip                  # build, package and archive with a checksum
 ```
 
+To add a language, copy `client/public/_locales/en/messages.json` to
+`client/public/_locales/<locale>/messages.json` and translate the `message`
+values. `pnpm test` then checks that it has every key English has, no empty
+message, and the same `$1` placeholders in each one — and `pnpm validate:manifest`
+checks the keys Chrome reads out of the manifest itself.
+
 `test:e2e` needs `pnpm build && pnpm package:extension` first — it loads the
 packaged folder into a real browser profile. Playwright's own Chromium does not
 start from every directory on Windows: the loader asks Windows for a private
@@ -209,6 +237,12 @@ somewhere else is the fix, and `PLAYWRIGHT_BROWSERS_PATH` is how:
 PLAYWRIGHT_BROWSERS_PATH=~/playwright-browsers pnpm exec playwright install chromium
 PLAYWRIGHT_BROWSERS_PATH=~/playwright-browsers pnpm test:e2e
 ```
+
+The suite pins the browser's UI language to `en-US`, because an extension's
+strings follow it and the assertions are written in English —
+`e2e/locale.spec.ts` is the one spec that launches its own browser in another
+language, and checks both Portuguese and the fallback for a language with no
+catalogue.
 
 Failing that, `RECALL_E2E_CHANNEL=chrome RECALL_E2E_HEADED=1 pnpm test:e2e` runs
 against an installed browser — though a stable Chrome release no longer honours
@@ -268,6 +302,8 @@ section.
 - Optional end-to-end encrypted sync, for people who want their library on more than
   one machine.
 - Firefox support (the code is close; the manifest and packaging are not).
+- More languages. The catalogue and the checks are in place; each new locale is a
+  file and a translation.
 
 The engineering plan behind these — and the findings of a December 2026 code review
 that are not product features at all — is in

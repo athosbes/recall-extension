@@ -1,9 +1,51 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+/*
+ * Dark is a class on <html>, and it is always there.
+ *
+ * `contexts/ThemeContext.tsx` resolves "system" to one of the two and writes
+ * `light` or `dark` before React paints, so every `dark:` utility and every
+ * token below has an explicit answer rather than two sources of truth. The
+ * media query further down is only for the moment before that runs — without
+ * it, a profile set to dark gets one white frame on every popup open.
+ */
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  /*
+   * Recall's own palette, as utilities: `bg-paper`, `text-ink-faint`,
+   * `border-line`. Before G these were 220 hex literals spread over ten
+   * component files, which is why dark mode did not exist however the
+   * ThemeProvider was configured.
+   *
+   * Two pairs are two tokens rather than one because a single value cannot do
+   * both jobs across a scheme flip. `moss` is green carrying white text, and
+   * it has to stay dark enough for that in both schemes; `moss-ink` is green
+   * *as* text on paper, and in the dark scheme it has to become light. One
+   * literal was doing both, and `text-white` on a light-green button is the
+   * version of this bug you can see. `ember` and `ember-ink` are the same
+   * story in orange.
+   */
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-ink-faint: var(--ink-faint);
+  --color-wash: var(--wash);
+  --color-moss: var(--moss);
+  --color-moss-deep: var(--moss-deep);
+  --color-moss-ink: var(--moss-ink);
+  --color-ember: var(--ember);
+  --color-ember-deep: var(--ember-deep);
+  --color-ember-ink: var(--ember-ink);
+  --color-alert: var(--alert);
+  --color-alert-ink: var(--alert-ink);
+  --color-alert-wash: var(--alert-wash);
+  --color-caution-ink: var(--caution-ink);
+  --color-caution-wash: var(--caution-wash);
+
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -69,7 +111,10 @@
   --destructive-foreground: oklch(0.985 0 0);
   --border: oklch(0.92 0.004 286.32);
   --input: oklch(0.92 0.004 286.32);
-  --ring: oklch(0.623 0.214 259.815);
+  /* The focus ring every shadcn control draws. Recall's green rather than
+     the template's blue: it is the most visible thing on the page for a
+     keyboard user, and it should belong to this extension. */
+  --ring: var(--moss-ink);
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.235 0.015 65);
   --sidebar-accent: oklch(0.967 0.001 286.375);
@@ -99,7 +144,7 @@
   --destructive-foreground: oklch(0.985 0 0);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.488 0.243 264.376);
+  --ring: var(--moss-ink);
   --chart-1: var(--color-blue-300);
   --chart-2: var(--color-blue-500);
   --chart-3: var(--color-blue-600);
@@ -111,6 +156,95 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.488 0.243 264.376);
+}
+
+/* Recall's palette. The dark values are in `.dark` below. */
+:root {
+  --paper: #fbf8f1;
+  --surface: #ffffff;
+  --line: #c9d3c3;
+  --ink: #314239;
+  --ink-soft: #627168;
+  --ink-faint: #7a8c7b;
+  --wash: #ecf3e9;
+  --moss: #597c62;
+  --moss-deep: #4a6a53;
+  --moss-ink: #597c62;
+  --ember: #d85a3e;
+  --ember-deep: #c44d32;
+  --ember-ink: #d85a3e;
+  --alert: #f87171;
+  --alert-ink: #ef4444;
+  --alert-wash: #fef2f2;
+  --caution-ink: #b45309;
+  --caution-wash: #fffbeb;
+  color-scheme: light;
+}
+
+/*
+ * The dark palette, held to the same two rules as the light one: body text at
+ * 7:1 or better on the surface behind it, and white text on `moss` and `ember`
+ * at 4.5:1 or better — which is what keeps those two darker than the eye wants
+ * on a dark page, and why `moss-ink` and `ember-ink` exist to be the light
+ * ones.
+ */
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    --paper: #141713;
+    --surface: #1d211c;
+    --line: #333a31;
+    --ink: #e6eae2;
+    --ink-soft: #b9c2b4;
+    --ink-faint: #8d9888;
+    --wash: #222a21;
+    --moss: #4f7a5a;
+    --moss-deep: #5d8d69;
+    --moss-ink: #8fbd99;
+    --ember: #b84a30;
+    --ember-deep: #cc5436;
+    --ember-ink: #f0917a;
+    --alert: #dc5b5b;
+    --alert-ink: #f08a8a;
+    --alert-wash: #2a1818;
+    --caution-ink: #e0a85e;
+    --caution-wash: #2a2217;
+    color-scheme: dark;
+
+    /*
+     * The page's own background, for this one frame.
+     *
+     * `body` is painted with `bg-background` / `text-foreground`, which are the
+     * template's tokens above and switch on `.dark` alone — and the class is
+     * written by a module script, which runs after the stylesheet has already
+     * painted the body. Everything else those tokens colour is drawn by React,
+     * by which time the class is there. These two are not, so a dark profile
+     * would get one white rectangle on every popup open without this.
+     */
+    --background: oklch(0.141 0.005 285.823);
+    --foreground: oklch(0.85 0.005 65);
+  }
+}
+
+:root.dark {
+  --paper: #141713;
+  --surface: #1d211c;
+  --line: #333a31;
+  --ink: #e6eae2;
+  --ink-soft: #b9c2b4;
+  --ink-faint: #8d9888;
+  --wash: #222a21;
+  --moss: #4f7a5a;
+  --moss-deep: #5d8d69;
+  --moss-ink: #8fbd99;
+  --ember: #b84a30;
+  --ember-deep: #cc5436;
+  --ember-ink: #f0917a;
+  --alert: #dc5b5b;
+  --alert-ink: #f08a8a;
+  --alert-wash: #2a1818;
+  --caution-ink: #e0a85e;
+  --caution-wash: #2a2217;
+  color-scheme: dark;
 }
 
 @layer base {

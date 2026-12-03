@@ -3,8 +3,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Toaster } from "sonner";
 import { SettingsView } from "./SettingsView";
+import { ThemeProvider } from "@/contexts/ThemeContext";
 import { repository } from "@/lib/memory";
 import { AUTO_BACKUP, CONFIRM_BEFORE_SAVE } from "@/lib/settings";
+import { BACKUP_FOLDER } from "@/lib/backup";
+import { THEME_KEY } from "@/lib/theme";
 import { installChrome, uninstallChrome, type FakeBookmarkNode, type FakeChrome } from "@/test/chrome";
 import { makeResource } from "@/test/resources";
 import { resetToasts } from "@/test/toasts";
@@ -18,10 +21,10 @@ let chrome: FakeChrome;
 
 function openSettings(resources = [makeResource({ name: "Playwright" })]) {
   render(
-    <>
+    <ThemeProvider>
       <Toaster position="top-center" />
       <SettingsView resources={resources} />
-    </>,
+    </ThemeProvider>,
   );
 }
 
@@ -457,6 +460,76 @@ describe("SettingsView's automatic backup switch", () => {
     // The one promise worth stating in the UI, because it is the one that
     // would be data loss if it were not true.
     expect(await screen.findByText(/never touches a backup you exported by hand/)).toBeTruthy();
-    expect(screen.getByText("Recall backups")).toBeTruthy();
+    // The folder name is part of that sentence rather than its own element:
+    // the string is one catalogue entry with the folder substituted into it,
+    // and a message cannot carry markup.
+    expect(await screen.findByText(new RegExp(BACKUP_FOLDER))).toBeTruthy();
+  });
+});
+
+// The colour scheme, as a control rather than as a palette — `lib/theme.test.ts`
+// covers resolving and applying it. What matters here is that the three choices
+// are reachable, that picking one is written down, and that the window changes.
+describe("SettingsView's colour scheme", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    document.documentElement.className = "";
+  });
+
+  const option = (name: RegExp) => screen.getByRole("radio", { name }) as HTMLInputElement;
+
+  it("offers following the browser as a choice of its own", () => {
+    openSettings();
+
+    // Not a switch: a two-state control has nowhere to put "follow my browser",
+    // and once anyone had touched it there would be no way back to it.
+    expect(screen.getAllByRole("radio")).toHaveLength(3);
+    expect(option(/Follow my browser/).checked).toBe(true);
+  });
+
+  it("writes the choice down and applies it", async () => {
+    openSettings();
+
+    await userEvent.setup().click(option(/^Dark/));
+
+    expect(option(/^Dark/).checked).toBe(true);
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    // localStorage rather than the library: it is read before the first paint,
+    // so it cannot be anything asynchronous — and it is not carried in a backup.
+    expect(localStorage.getItem(THEME_KEY)).toBe("dark");
+  });
+
+  // The light choice has to say so out loud, because the tokens hand the dark
+  // palette to anything that is not `.light` while the browser is in dark mode.
+  it("marks a light choice on the document, not just the absence of dark", async () => {
+    openSettings();
+
+    await userEvent.setup().click(option(/^Light/));
+
+    expect(document.documentElement.classList.contains("light")).toBe(true);
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+  });
+
+  it("opens on the choice it was left on", () => {
+    localStorage.setItem(THEME_KEY, "dark");
+    openSettings();
+
+    expect(option(/^Dark/).checked).toBe(true);
+    expect(screen.getByText(/showing dark/)).toBeTruthy();
+  });
+
+  // Real radios sharing one name, which is what makes the group a single tab
+  // stop with the arrows moving inside it. The arrow behaviour itself belongs
+  // to the browser — this asserts the thing that switches it on, since
+  // user-event's emulation of it does not run under jsdom.
+  it("is one keyboard stop rather than three", () => {
+    openSettings();
+
+    const names = new Set(screen.getAllByRole("radio").map((input) => input.getAttribute("name")));
+    expect(names.size).toBe(1);
+    // And no tabindex of our own over the top of it.
+    for (const input of screen.getAllByRole("radio")) {
+      expect(input.getAttribute("tabindex")).toBeNull();
+    }
   });
 });

@@ -5,6 +5,7 @@
 // area-screenshot capture (which cannot live in the popup, because clicking the
 // page to drag closes the popup and tears down its message port).
 
+import { t } from "@/lib/i18n";
 import { clampText, createId, LIMITS, repository } from "@/lib/memory";
 import { MEMORY_CHANGED_MESSAGE, onMemoryChanged } from "@/lib/events";
 import {
@@ -22,6 +23,14 @@ import { PENDING_SCREENSHOT_KEY, type PendingScreenshot } from "@/lib/pending-sc
 import type { MemoryResource } from "@/types/memory";
 
 const SAVED_BADGE = "✓";
+/**
+ * The one colour in the extension that cannot be a token.
+ *
+ * `setBadgeBackgroundColor` takes a literal and the badge is drawn by the
+ * browser on its own toolbar, not by this extension's CSS — and a service
+ * worker has no `matchMedia` to ask which scheme the browser is in. So this
+ * stays a hex value, matching `--moss` in the light scheme.
+ */
 const BADGE_COLOR = "#597c62";
 
 const BACKUP_NOTIFICATION_ID = "recall-backup-reminder";
@@ -40,12 +49,12 @@ function handleInstalled() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: "recall-save-selection",
-      title: "Save selection to Recall",
+      title: t("menuSaveSelection"),
       contexts: ["selection"],
     });
     chrome.contextMenus.create({
       id: "recall-save-page",
-      title: "Save this page to Recall",
+      title: t("menuSavePage"),
       contexts: ["page"],
     });
     // Its own item, with its own id and its own wording. One entry registered
@@ -54,12 +63,12 @@ function handleInstalled() {
     // both ignored what the user had right-clicked.
     chrome.contextMenus.create({
       id: "recall-save-link",
-      title: "Save this link to Recall",
+      title: t("menuSaveLink"),
       contexts: ["link"],
     });
     chrome.contextMenus.create({
       id: "recall-search-selection",
-      title: "Search Recall for “%s”",
+      title: t("menuSearchSelection"),
       contexts: ["selection"],
     });
   });
@@ -81,7 +90,7 @@ async function refreshBadge(tabId: number, url: string | undefined) {
     await chrome.action.setBadgeText({ tabId, text: existing ? SAVED_BADGE : "" });
     await chrome.action.setTitle({
       tabId,
-      title: existing ? `Already in Recall — ${existing.name}` : "Capture to Recall",
+      title: existing ? t("actionTitleSaved", existing.name) : t("actionTitle"),
     });
   } catch {
     // A tab can close between the lookup and the update; nothing to recover.
@@ -246,11 +255,7 @@ function handleMenuClick(info: chrome.contextMenus.OnClickData, tab: chrome.tabs
     // none of them is a page you could return to anyway.
     const url = safeHttpUrl(info.linkUrl);
     if (!url) {
-      void notify(
-        LINK_REFUSED_NOTIFICATION_ID,
-        "Recall: nothing to save",
-        "That link is not a web address, so Recall left it alone.",
-      );
+      void notify(LINK_REFUSED_NOTIFICATION_ID, t("notifyLinkRefusedTitle"), t("notifyLinkRefusedBody"));
       return;
     }
     void capture({ url, title: "", foundOn: domainOf(info.pageUrl) || undefined });
@@ -421,13 +426,13 @@ async function activeTab() {
 
 async function runAreaCapture() {
   const tab = await activeTab();
-  if (tab?.id === undefined) return { success: false as const, error: "No active tab to capture." };
+  if (tab?.id === undefined) return { success: false as const, error: t("errorNoActiveTab") };
 
   await ensureContentScript(tab.id);
   const selection = (await chrome.tabs.sendMessage(tab.id, { type: "START_AREA_SELECTION" })) as
     { success: true; area: SelectedArea } | { success: false; error: string };
 
-  if (!selection?.success) return { success: false as const, error: selection?.error ?? "Cancelled" };
+  if (!selection?.success) return { success: false as const, error: selection?.error ?? t("errorCancelled") };
 
   // The drag lasts as long as the user takes, and `captureVisibleTab` photographs
   // whichever tab is in front *now* — so without this check, switching tabs
@@ -435,7 +440,7 @@ async function runAreaCapture() {
   // cropped to coordinates measured on a different one.
   const stillThere = await activeTab();
   if (stillThere?.id !== tab.id) {
-    return { success: false as const, error: "The tab changed before the screenshot was taken." };
+    return { success: false as const, error: t("errorTabChanged") };
   }
 
   const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
@@ -485,7 +490,7 @@ function handleRuntimeMessage(
   if (request?.type === "START_AREA_CAPTURE") {
     if (!fromExtensionPage(sender)) {
       // Answered synchronously, so the channel can close straight away.
-      sendResponse({ success: false, error: "Not allowed." });
+      sendResponse({ success: false, error: t("errorNotAllowed") });
       return false;
     }
     void (async () => {
@@ -497,11 +502,7 @@ function handleRuntimeMessage(
           try {
             await chrome.action.openPopup();
           } catch {
-            await notify(
-              SCREENSHOT_NOTIFICATION_ID,
-              "Screenshot ready",
-              "Click here to attach it to your capture.",
-            );
+            await notify(SCREENSHOT_NOTIFICATION_ID, t("notifyScreenshotTitle"), t("notifyScreenshotBody"));
           }
         }
         sendResponse(result);
@@ -584,12 +585,10 @@ async function handleAlarm(alarm: chrome.alarms.Alarm) {
 
   await notify(
     BACKUP_NOTIFICATION_ID,
-    "Recall: backup reminder",
-    staleByCount
-      ? `${captures} pages saved since your last backup. Click here to export one.`
-      : "It has been a week since your last backup. Click here to export one.",
+    t("notifyBackupTitle"),
+    staleByCount ? t("notifyBackupByCount", captures) : t("notifyBackupByDate"),
     {
-      buttons: [{ title: "Open backup settings" }],
+      buttons: [{ title: t("notifyBackupButton") }],
       // A reminder worth acting on should wait rather than auto-dismiss.
       requireInteraction: true,
     },
@@ -661,9 +660,9 @@ async function runScheduledBackup() {
     await chrome.alarms.clear(AUTO_BACKUP_ALARM);
     await notify(
       AUTO_BACKUP_NOTIFICATION_ID,
-      "Recall: automatic backups stopped",
-      "Recall no longer has permission to save files, so the daily backup is off. Click here to turn it back on.",
-      { buttons: [{ title: "Open backup settings" }], requireInteraction: true },
+      t("notifyAutoBackupStoppedTitle"),
+      t("notifyAutoBackupStoppedBody"),
+      { buttons: [{ title: t("notifyBackupButton") }], requireInteraction: true },
     );
     return;
   }
@@ -688,12 +687,9 @@ async function runScheduledBackup() {
     await pruneOldBackups();
   } catch (cause) {
     console.error("[Recall] The scheduled backup failed:", cause);
-    await notify(
-      AUTO_BACKUP_NOTIFICATION_ID,
-      "Recall: backup failed",
-      "Recall could not write today's backup. Your library is untouched — click here to export one by hand.",
-      { buttons: [{ title: "Open backup settings" }] },
-    );
+    await notify(AUTO_BACKUP_NOTIFICATION_ID, t("notifyBackupFailedTitle"), t("notifyBackupFailedBody"), {
+      buttons: [{ title: t("notifyBackupButton") }],
+    });
   }
 }
 

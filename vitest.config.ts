@@ -8,6 +8,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": path.resolve(root, "client", "src"),
+      "@locales": path.resolve(root, "client", "public", "_locales"),
     },
   },
   test: {
