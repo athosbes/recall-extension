@@ -28,6 +28,7 @@ All notable changes to Recall are documented here. The format follows
   the results on its vector alone, which in a 128-bucket hash of a bag of words is a
   collision rather than a discovery. Anything that matches a field is still ranked on
   the total, so a weak match the vector lifts over the bar is still lifted over it.
+
 ### Testing
 
 - **A Chrome API double, and the first tests the service worker and the popup have
@@ -35,9 +36,11 @@ All notable changes to Recall are documented here. The format follows
   the reason was structural rather than neglect: nothing in the repository stood in for
   `chrome.*`, so neither could be imported under test at all — which is how the
   context-menu fix below came to ship without a test. `client/src/test/chrome.ts` is
-  enough of `tabs`, `contextMenus`, `runtime`, `storage`, `notifications`, `action` and
-  `alarms` to start the worker and drive it. The suite goes from 122 tests to 222, and
-  each of the fixes below now has one; reverting the link fix fails seven of them.
+  enough of `tabs`, `contextMenus`, `runtime`, `storage`, `notifications`, `action`,
+  `omnibox` and `alarms` to start the worker and drive it. The suite grows by 130 tests,
+  and each of the fixes below now has one; reverting the link fix fails seven of them.
+  The address bar is covered too — what it offers, what it escapes, and that enter files
+  the visit under the words typed rather than the address handed back.
 - **Component tests** over the capture flow, the library's filters and paging, the edit
   dialog's staged links and the restore path's rejected-row count.
 - **An end-to-end run** (`pnpm test:e2e`) that loads the packaged extension into a real

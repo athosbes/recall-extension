@@ -237,7 +237,7 @@ describe("the popup's one-click save", () => {
   // save just failed wants to be.
   it("falls back to the form when the write fails", async () => {
     const failing = vi
-      .spyOn(repository, "putResource")
+      .spyOn(repository, "putPortableResource")
       .mockRejectedValueOnce(new Error("QuotaExceededError"));
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 

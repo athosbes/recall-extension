@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // Imported before any Chrome double exists, which is the point: the module's
 // own registration guard sees no `chrome` and stands down, so each case below
 // starts a worker against a double of its own.
@@ -626,5 +626,169 @@ describe("the backup reminder", () => {
     await settle();
 
     expect(chrome.openedTabs).toEqual(["chrome-extension://recalltestextensionidaaaaaaaaaaaa/index.html"]);
+  });
+});
+
+describe("the address bar", () => {
+  const SAVED = "https://playwright.dev/docs/intro";
+  const DASHBOARD = "chrome-extension://recalltestextensionidaaaaaaaaaaaa/index.html";
+
+  /** Types into the address bar and hands back what it was offered. */
+  async function typed(text: string) {
+    const offered: chrome.omnibox.SuggestResult[] = [];
+    chrome.omnibox.onInputChanged.emit(text, (results) => void offered.push(...results));
+    await settle();
+    return offered;
+  }
+
+  async function seed(name: string, url: string) {
+    await repository.putResource(
+      makeResource({ id: `res_${name}`, name, url, domain: new URL(url).hostname }),
+    );
+  }
+
+  /**
+   * Starts a worker with the cached library and the last query dropped.
+   *
+   * Both are module state in the worker, and the module is imported once for
+   * the whole file — so a case that does not clear them searches the library
+   * the previous case left behind, and files its visit under the previous
+   * case's words. A change to the library is the one thing that drops the
+   * cache, which is why this goes through the message rather than a reset.
+   */
+  async function startAddressBar(options: Parameters<typeof startWorker>[0] = {}) {
+    const fake = startWorker(options);
+    await sendRuntimeMessage(fake, { type: MEMORY_CHANGED_MESSAGE }, fake.extensionPageSender());
+    await typed("");
+    await settle();
+    return fake;
+  }
+
+  it("offers the saved pages that match what is being typed", async () => {
+    await startAddressBar();
+    await seed("Playwright", SAVED);
+    await seed("Postgres", "https://www.postgresql.org/docs/current/queries.html");
+
+    const offered = await typed("playwright");
+
+    expect(offered.map((item) => item.content)).toEqual([SAVED]);
+    expect(offered[0]?.description).toContain("<match>Playwright</match>");
+  });
+
+  // Chrome parses a description as XML, and this one is built out of words the
+  // user typed, so the markup has to survive being quoted back at them.
+  it("escapes the words it quotes back on the line above the suggestions", async () => {
+    await startAddressBar();
+
+    await typed("<img src=x>");
+
+    expect(chrome.defaultSuggestion).toBe("Search your library for <match>&lt;img src=x&gt;</match>");
+  });
+
+  it("offers nothing at all until something has been typed", async () => {
+    await startAddressBar();
+    await seed("Playwright", SAVED);
+
+    expect(await typed("   ")).toEqual([]);
+    expect(chrome.defaultSuggestion).toBe("Search your library — describe the page you are looking for");
+  });
+
+  it("reads the library once for a word typed one letter at a time", async () => {
+    await startAddressBar();
+    await seed("Playwright", SAVED);
+    const reads = vi.spyOn(repository, "listResources");
+
+    await typed("p");
+    await typed("pl");
+    await typed("pla");
+
+    expect(reads).toHaveBeenCalledTimes(1);
+    reads.mockRestore();
+  });
+
+  it("reads it again once something has been saved while the bar is open", async () => {
+    await startAddressBar();
+    await seed("Playwright", SAVED);
+    const reads = vi.spyOn(repository, "listResources");
+
+    await typed("pl");
+    await sendRuntimeMessage(chrome, { type: MEMORY_CHANGED_MESSAGE }, chrome.extensionPageSender());
+    await settle();
+    await typed("pla");
+
+    expect(reads).toHaveBeenCalledTimes(2);
+    reads.mockRestore();
+  });
+
+  it("offers nothing when the search fails, because there is nowhere to show an error", async () => {
+    await startAddressBar();
+    const failing = vi.spyOn(repository, "listResources").mockRejectedValueOnce(new Error("disk is gone"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(await typed("playwright")).toEqual([]);
+    expect(logged).toHaveBeenCalled();
+
+    failing.mockRestore();
+    logged.mockRestore();
+  });
+
+  it("opens the page a suggestion stands for in the tab it was typed in", async () => {
+    await startAddressBar({ tabs: [{ id: 1, url: "about:blank", active: true }] });
+    await seed("Playwright", SAVED);
+
+    chrome.omnibox.onInputEntered.emit(SAVED, "currentTab");
+    await settle();
+
+    expect(chrome.navigatedTabs).toEqual([SAVED]);
+    expect(chrome.openedTabs).toEqual([]);
+  });
+
+  it("opens a suggestion in a new tab when that is what was asked for", async () => {
+    await startAddressBar({ tabs: [{ id: 1, url: "about:blank", active: true }] });
+    await seed("Playwright", SAVED);
+
+    chrome.omnibox.onInputEntered.emit(SAVED, "newBackgroundTab");
+    await settle();
+
+    expect(chrome.openedTabs).toEqual([SAVED]);
+    expect(chrome.navigatedTabs).toEqual([]);
+  });
+
+  // Enter hands back the suggestion's address, not what was typed to find it —
+  // and what was typed is the one thing the history is for.
+  it("files the visit under the words that found the page", async () => {
+    await startAddressBar({ tabs: [{ id: 1, url: "about:blank", active: true }] });
+    // Its own record, because `listViewHistory` has no delete and so carries
+    // every case in this file.
+    await seed("Stylelint", "https://stylelint.io/user-guide/rules/");
+
+    await typed("css linting");
+    chrome.omnibox.onInputEntered.emit("https://stylelint.io/user-guide/rules/", "currentTab");
+    await settle();
+
+    const visits = (await repository.listViewHistory()).filter((row) => row.resourceId === "res_Stylelint");
+    expect(visits.map((row) => row.query)).toEqual(["css linting"]);
+  });
+
+  it("searches the library when enter lands on the words rather than on a page", async () => {
+    await startAddressBar({ tabs: [{ id: 1, url: "about:blank", active: true }] });
+
+    chrome.omnibox.onInputEntered.emit("postgres rows", "currentTab");
+    await settle();
+
+    expect(chrome.openedTabs).toEqual([`${DASHBOARD}?q=postgres%20rows`]);
+    expect(chrome.navigatedTabs).toEqual([]);
+  });
+
+  // A suggestion's address comes from a record, and a record can have come from
+  // an imported file — so it is checked here like every other address in Recall.
+  it("will not navigate to an address that is not http(s)", async () => {
+    await startAddressBar({ tabs: [{ id: 1, url: "about:blank", active: true }] });
+
+    chrome.omnibox.onInputEntered.emit("javascript:alert(document.cookie)", "currentTab");
+    await settle();
+
+    expect(chrome.navigatedTabs).toEqual([]);
+    expect(chrome.openedTabs).toEqual([`${DASHBOARD}?q=javascript%3Aalert(document.cookie)`]);
   });
 });

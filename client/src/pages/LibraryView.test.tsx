@@ -37,6 +37,7 @@ function show(resources: MemoryResource[], collections: Collection[] = []) {
       collections={collections}
       corpus={buildCorpus(resources)}
       confirmedLinks={new Map()}
+      screenshotIds={new Set()}
       loading={false}
       {...handlers}
     />,
@@ -108,10 +109,12 @@ describe("LibraryView's subject filter", () => {
   // only ever narrow, which is why there is no "nothing matches" state to reach
   // from them.
   it("narrows to the pages that share a word, and no others", async () => {
+    // Three different days, because the default sort is by date and a tie in
+    // it leaves the order to whatever the filter happened to build.
     const library = [
-      makeResource({ id: "a", name: "Shadow DOM in Playwright" }),
-      makeResource({ id: "b", name: "Shadow DOM in Vitest" }),
-      makeResource({ id: "c", name: "Postgres rows" }),
+      makeResource({ id: "a", name: "Shadow DOM in Playwright", savedDaysAgo: 1 }),
+      makeResource({ id: "b", name: "Shadow DOM in Vitest", savedDaysAgo: 2 }),
+      makeResource({ id: "c", name: "Postgres rows", savedDaysAgo: 3 }),
     ];
     show(library);
 
@@ -229,6 +232,7 @@ describe("LibraryView, with nothing to show", () => {
         collections={[]}
         corpus={buildCorpus([])}
         confirmedLinks={new Map()}
+        screenshotIds={new Set()}
         loading
         onOpen={vi.fn()}
         onEdit={vi.fn()}

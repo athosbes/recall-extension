@@ -128,11 +128,17 @@ export interface FakeChrome {
       currentWindow?: boolean;
       lastFocusedWindow?: boolean;
     }): Promise<FakeTab[]>;
-    create(info: { url: string }): Promise<FakeTab>;
+    create(info: { url: string; active?: boolean }): Promise<FakeTab>;
+    update(info: { url: string }): Promise<FakeTab | undefined>;
     sendMessage(tabId: number, message: Record<string, unknown>): Promise<unknown>;
     captureVisibleTab(windowId: number, options: { format: string }): Promise<string>;
     onUpdated: FakeEvent<[number, { status?: string; url?: string }, FakeTab]>;
     onActivated: FakeEvent<[{ tabId: number }]>;
+  };
+  omnibox: {
+    setDefaultSuggestion(suggestion: { description: string }): void;
+    onInputChanged: FakeEvent<[string, (suggestions: chrome.omnibox.SuggestResult[]) => void]>;
+    onInputEntered: FakeEvent<[string, `${chrome.omnibox.OnInputEnteredDisposition}`]>;
   };
   contextMenus: {
     create(item: FakeMenuItem): void;
@@ -173,6 +179,10 @@ export interface FakeChrome {
   alarmLog: FakeAlarm[];
   /** URLs handed to `tabs.create`, in order. */
   openedTabs: string[];
+  /** URLs handed to `tabs.update` — where the address bar sent the current tab. */
+  navigatedTabs: string[];
+  /** The line the address bar shows above the suggestions, last one wins. */
+  defaultSuggestion?: string;
   injectedScripts: { tabId: number; files: string[] }[];
   popupOpenCount: number;
   local: StorageBag;
@@ -238,9 +248,17 @@ export function installChrome(options: InstallOptions = {}): FakeChrome {
         return tab;
       },
       query: async (info) => tabs.filter((tab) => (info.active === undefined ? true : tab.active)),
-      create: async ({ url }) => {
+      create: async ({ url, active = true }) => {
         fake.openedTabs.push(url);
-        const tab: FakeTab = { id: 9000 + fake.openedTabs.length, url, windowId: 1, active: true };
+        const tab: FakeTab = { id: 9000 + fake.openedTabs.length, url, windowId: 1, active };
+        return tab;
+      },
+      // No tab id: Chrome takes this as the active tab of the current window,
+      // which is what the address bar means by "this tab".
+      update: async ({ url }) => {
+        fake.navigatedTabs.push(url);
+        const tab = tabs.find((entry) => entry.active);
+        if (tab) tab.url = url;
         return tab;
       },
       sendMessage: async (tabId, message) => {
@@ -253,6 +271,12 @@ export function installChrome(options: InstallOptions = {}): FakeChrome {
       captureVisibleTab: async () => visibleTabImage,
       onUpdated: fakeEvent(),
       onActivated: fakeEvent(),
+    },
+
+    omnibox: {
+      setDefaultSuggestion: ({ description }) => void (fake.defaultSuggestion = description),
+      onInputChanged: fakeEvent(),
+      onInputEntered: fakeEvent(),
     },
 
     contextMenus: {
@@ -325,6 +349,7 @@ export function installChrome(options: InstallOptions = {}): FakeChrome {
     notificationLog: [],
     alarmLog: [],
     openedTabs: [],
+    navigatedTabs: [],
     injectedScripts: [],
     popupOpenCount: 0,
     local,

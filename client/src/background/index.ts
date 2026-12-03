@@ -281,7 +281,7 @@ function library() {
  */
 let lastQuery = "";
 
-chrome.omnibox.onInputChanged.addListener((text, suggest) => {
+function handleInputChanged(text: string, suggest: (suggestions: chrome.omnibox.SuggestResult[]) => void) {
   void (async () => {
     // Set rather than left to the manifest's `%s`: the default line quotes the
     // query back, and the query is text somebody typed into a markup sink.
@@ -303,7 +303,7 @@ chrome.omnibox.onInputChanged.addListener((text, suggest) => {
       suggest([]);
     }
   })();
-});
+}
 
 /**
  * What enter does: open the page a suggestion stands for, or search for the
@@ -332,10 +332,6 @@ async function openFromAddressBar(text: string, disposition: `${chrome.omnibox.O
   if (disposition === "currentTab") await chrome.tabs.update({ url });
   else await chrome.tabs.create({ url, active: disposition === "newForegroundTab" });
 }
-
-chrome.omnibox.onInputEntered.addListener((text, disposition) => {
-  void openFromAddressBar(text, disposition);
-});
 
 // --- area screenshot --------------------------------------------------------
 
@@ -589,7 +585,7 @@ async function handleAlarm(alarm: chrome.alarms.Alarm) {
  * Attaches every listener above.
  *
  * MV3 requires them to be attached synchronously on the worker's first run, so
- * this used to be nine `addListener` calls scattered down the file at module
+ * this used to be eleven `addListener` calls scattered down the file at module
  * scope — which is why nothing in here could be imported without a browser
  * around it, and why today's link fix shipped with no test. Naming the set
  * changes nothing about when it happens in the extension; it means a test can
@@ -614,6 +610,11 @@ export function register(): () => void {
   });
   chrome.notifications.onButtonClicked.addListener((notificationId) => {
     void handleNotificationClick(notificationId);
+  });
+
+  chrome.omnibox.onInputChanged.addListener(handleInputChanged);
+  chrome.omnibox.onInputEntered.addListener((text, disposition) => {
+    void openFromAddressBar(text, disposition);
   });
 
   chrome.alarms.onAlarm.addListener((alarm) => void handleAlarm(alarm));
