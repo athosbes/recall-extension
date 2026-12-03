@@ -65,6 +65,8 @@ export interface MemoryRepository {
   putResource(resource: MemoryResource): Promise<MemoryResource>;
   /** Writes the row and its screenshot as one decision: no screenshot removes it. */
   putPortableResource(resource: PortableResource): Promise<MemoryResource>;
+  /** Writes many new records, and the collections they need, as one change. */
+  importResources(batch: ImportBatch): Promise<void>;
   /** Returns everything it removed, so an undo can put all of it back. */
   deleteResource(id: string): Promise<DeletedResource | undefined>;
   restoreResource(deleted: DeletedResource): Promise<void>;
@@ -101,6 +103,19 @@ export interface MemoryRepository {
 export interface DeletedResource {
   resource: PortableResource;
   relationships: MemoryRelationship[];
+}
+
+/**
+ * A batch of records to add at once, with any collections they refer to.
+ *
+ * It exists for the bookmark import, where the alternative was five hundred
+ * calls to `putResource`: five hundred transactions, and — worse — five hundred
+ * change notifications, each of which has every open view re-read the library.
+ * One write, one notification, one re-read.
+ */
+export interface ImportBatch {
+  resources: MemoryResource[];
+  collections: Collection[];
 }
 
 function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
@@ -801,6 +816,32 @@ export class IndexedDbRepository implements MemoryRepository {
    * one way this split can lose data.
    */
   private async writeResource(resource: MemoryResource): Promise<MemoryResource> {
+    const { stored, vector } = await this.prepareResource(resource);
+
+    const database = await this.database();
+    const transaction = database.transaction(["resources", "embeddings"], "readwrite");
+    transaction.objectStore("resources").put(stored);
+    if (vector) {
+      transaction.objectStore("embeddings").put({ id: stored.id, vector } satisfies StoredEmbedding);
+    }
+    await transactionDone(transaction);
+
+    // The first thing saved is what makes eviction protection worth asking for.
+    void this.requestPersistence();
+    return stored;
+  }
+
+  /**
+   * Everything a row needs before it can be written, and nothing that writes.
+   *
+   * Separate from `writeResource` because a batch has to do all of this for
+   * every row *before* it opens its transaction: an IndexedDB transaction ends
+   * the moment it waits on anything that is not one of its own requests, so
+   * embedding inside the write loop would abort the write.
+   */
+  private async prepareResource(
+    resource: MemoryResource,
+  ): Promise<{ stored: MemoryResource; vector?: number[] }> {
     // Derived from the URL, not taken from the record. A resource reaching here
     // may have been read out of the store before an upgrade re-keyed it, or
     // handed over by a caller that built it by hand; in both cases the URL is
@@ -839,17 +880,33 @@ export class IndexedDbRepository implements MemoryRepository {
       updatedAt: new Date().toISOString(),
     };
 
+    return { stored, vector };
+  }
+
+  /**
+   * Adds a batch of records in one transaction.
+   *
+   * Only ever used for records that are new: it writes what it is given, with
+   * no merge and no dedup, because deciding what is already in the library is
+   * the caller's job and the caller — see `lib/bookmarks.ts` — has to report
+   * that count to the user anyway.
+   */
+  async importResources({ resources, collections }: ImportBatch): Promise<void> {
+    const prepared = await Promise.all(resources.map((resource) => this.prepareResource(resource)));
+
     const database = await this.database();
-    const transaction = database.transaction(["resources", "embeddings"], "readwrite");
-    transaction.objectStore("resources").put(stored);
-    if (vector) {
-      transaction.objectStore("embeddings").put({ id: stored.id, vector } satisfies StoredEmbedding);
+    const transaction = database.transaction(["resources", "collections", "embeddings"], "readwrite");
+    for (const collection of collections) transaction.objectStore("collections").put(collection);
+    for (const { stored, vector } of prepared) {
+      transaction.objectStore("resources").put(stored);
+      if (vector) {
+        transaction.objectStore("embeddings").put({ id: stored.id, vector } satisfies StoredEmbedding);
+      }
     }
     await transactionDone(transaction);
 
-    // The first thing saved is what makes eviction protection worth asking for.
     void this.requestPersistence();
-    return stored;
+    notifyMemoryChanged();
   }
 
   async deleteResource(id: string): Promise<DeletedResource | undefined> {

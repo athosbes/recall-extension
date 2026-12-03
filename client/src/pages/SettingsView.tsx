@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Download, ShieldCheck, Upload } from "lucide-react";
+import { AlertTriangle, Bookmark, Download, Loader2, ShieldCheck, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { repository } from "@/lib/memory";
+import { collectBookmarks, planBookmarkImport, type BookmarkImportPlan } from "@/lib/bookmarks";
 import { downloadJson } from "@/lib/capture";
 import { CONFIRM_BEFORE_SAVE_DEFAULT, readConfirmBeforeSave, writeConfirmBeforeSave } from "@/lib/settings";
 import type { MemoryResource } from "@/types/memory";
@@ -18,6 +19,9 @@ export function SettingsView({ resources }: SettingsViewProps) {
   const [capturesSinceBackup, setCapturesSinceBackup] = useState(0);
   const [persisted, setPersisted] = useState<boolean | undefined>();
   const [usage, setUsage] = useState<{ used: number; quota: number } | undefined>();
+  /** The import, worked out and waiting to be confirmed. */
+  const [bookmarkPlan, setBookmarkPlan] = useState<BookmarkImportPlan | undefined>();
+  const [importing, setImporting] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -80,6 +84,95 @@ export function SettingsView({ resources }: SettingsViewProps) {
     }
   };
 
+  /**
+   * Reads the bookmark tree, asking for permission at the moment of use.
+   *
+   * `chrome.bookmarks` is optional rather than required, so nobody is asked to
+   * hand over their whole bookmark tree at install for a feature they may never
+   * run — and the request has to be the first thing this does, because Chrome
+   * only honours it while the click that started it is still the current user
+   * gesture. Awaiting anything first loses that.
+   */
+  const previewBookmarks = async () => {
+    if (typeof chrome === "undefined" || !chrome.permissions?.request) {
+      toast.error("Open Recall from its toolbar icon to import bookmarks.");
+      return;
+    }
+
+    let granted = false;
+    try {
+      granted = await chrome.permissions.request({ permissions: ["bookmarks"] });
+    } catch (cause) {
+      console.error("[Recall] Bookmark permission request failed:", cause);
+    }
+    if (!granted) {
+      toast.info("Recall cannot read your bookmarks without that permission.");
+      return;
+    }
+
+    setImporting(true);
+    try {
+      const [tree, existing, collections] = await Promise.all([
+        chrome.bookmarks.getTree(),
+        repository.listResources(),
+        repository.listCollections(),
+      ]);
+      const plan = planBookmarkImport(collectBookmarks(tree), { existing, collections });
+
+      if (plan.resources.length === 0) {
+        const already = plan.duplicates ? ` All ${plan.duplicates} are already in your library.` : "";
+        toast.info(`Nothing new to import.${already}`);
+        await releaseBookmarkPermission();
+        return;
+      }
+      setBookmarkPlan(plan);
+    } catch (cause) {
+      console.error("[Recall] Could not read the bookmarks:", cause);
+      toast.error("Could not read your bookmarks.");
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  /**
+   * Hands the permission back once the tree has been read.
+   *
+   * Recall needs it for the seconds this takes and never again, and a
+   * permission that stays granted is one the user has to remember to revoke.
+   * Importing a second time costs one more click on the prompt, which is the
+   * right price.
+   */
+  const releaseBookmarkPermission = async () => {
+    try {
+      await chrome.permissions.remove({ permissions: ["bookmarks"] });
+    } catch {
+      // Keeping it is not a failure worth reporting over a finished import.
+    }
+  };
+
+  const runBookmarkImport = async () => {
+    if (!bookmarkPlan) return;
+    setImporting(true);
+    try {
+      await repository.importResources({
+        resources: bookmarkPlan.resources,
+        collections: bookmarkPlan.collections,
+      });
+      const shelves = bookmarkPlan.collections.length;
+      toast.success(
+        `Imported ${bookmarkPlan.resources.length} bookmark${bookmarkPlan.resources.length === 1 ? "" : "s"}` +
+          (shelves ? ` into ${shelves} new collection${shelves === 1 ? "" : "s"}.` : "."),
+      );
+      setBookmarkPlan(undefined);
+      await releaseBookmarkPermission();
+    } catch (cause) {
+      console.error("[Recall] Bookmark import failed:", cause);
+      toast.error("The import failed. Your library was not changed.");
+    } finally {
+      setImporting(false);
+    }
+  };
+
   return (
     <div className="space-y-10">
       <header>
@@ -131,6 +224,71 @@ export function SettingsView({ resources }: SettingsViewProps) {
           Restoring merges into what you already have, matching pages by address — it will not create a second
           copy of something you re-captured.
         </p>
+      </section>
+
+      <section className="rounded-2xl border border-[#c9d3c3] bg-white p-8 shadow-sm">
+        <div className="mb-2 flex items-center gap-2">
+          <Bookmark size={20} className="text-[#597c62]" />
+          <h2 className="font-serif text-xl font-bold">Bring in your bookmarks</h2>
+        </div>
+        <p className="mb-6 text-sm leading-relaxed text-[#627168]">
+          Recall reads your browser bookmarks once, asks for permission at that moment, and hands the
+          permission back afterwards. Each folder you made becomes a collection. Pages already in your library
+          are matched by address and left alone.
+        </p>
+
+        {bookmarkPlan ? (
+          <div className="space-y-4 rounded-xl border border-[#597c62]/30 bg-[#ecf3e9] p-5">
+            <p className="text-sm text-[#314239]">
+              <span className="font-bold">{bookmarkPlan.resources.length}</span> to import
+              {bookmarkPlan.collections.length > 0 && (
+                <>
+                  {" "}
+                  into <span className="font-bold">{bookmarkPlan.collections.length}</span> new collection
+                  {bookmarkPlan.collections.length === 1 ? "" : "s"}
+                </>
+              )}
+              .{bookmarkPlan.duplicates > 0 && ` ${bookmarkPlan.duplicates} already in your library.`}
+              {bookmarkPlan.skipped > 0 &&
+                ` ${bookmarkPlan.skipped} skipped — not a web address Recall can open.`}
+            </p>
+            <p className="text-xs text-[#597c62]">
+              They arrive unreviewed: findable straight away, but their titles — which the pages wrote, not
+              you — will not shape your subjects or tag suggestions until you have opened them.
+            </p>
+            <div className="flex flex-wrap gap-3">
+              <Button
+                className="gap-2 bg-[#597c62] text-white hover:bg-[#4a6a53]"
+                onClick={() => void runBookmarkImport()}
+                disabled={importing}
+              >
+                {importing ? <Loader2 size={16} className="animate-spin" /> : <Bookmark size={16} />}
+                Import {bookmarkPlan.resources.length}
+              </Button>
+              <Button
+                variant="ghost"
+                className="text-[#7a8c7b]"
+                onClick={() => {
+                  setBookmarkPlan(undefined);
+                  void releaseBookmarkPermission();
+                }}
+                disabled={importing}
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <Button
+            variant="outline"
+            className="gap-2 border-[#597c62] text-[#597c62] hover:bg-[#ecf3e9]"
+            onClick={() => void previewBookmarks()}
+            disabled={importing}
+          >
+            {importing ? <Loader2 size={16} className="animate-spin" /> : <Bookmark size={16} />}
+            Import browser bookmarks
+          </Button>
+        )}
       </section>
 
       <section className="rounded-2xl border border-[#c9d3c3] bg-[#ecf3e9]/30 p-8 shadow-sm">

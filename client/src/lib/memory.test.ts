@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
 import { IndexedDbRepository, createId, migrateResource, parseSnapshot, sortResources } from "./memory";
 import { buildCorpus } from "./relatedness";
+import { onMemoryChanged } from "./events";
 import { embedText, embeddingInputOf, embeddingKeyOf } from "./ai";
 import type { MemoryResource } from "@/types/memory";
 
@@ -506,6 +507,74 @@ describe("collections", () => {
     const remaining = await repository.getResource(resource.id);
     expect(remaining).toBeDefined();
     expect(remaining?.collectionIds).toEqual([]);
+  });
+});
+
+// What the bookmark import writes through. See lib/bookmarks.ts for the part
+// that decides what goes in it.
+describe("importResources", () => {
+  it("writes every record, its collections and its vectors", async () => {
+    const repository = new IndexedDbRepository();
+    const collection = {
+      id: createId("col"),
+      name: "Rust",
+      order: 1,
+      createdAt: new Date().toISOString(),
+    };
+    const resources = [
+      makeResource({ name: "Tokio", url: "https://tokio.rs", collectionIds: [collection.id] }),
+      makeResource({ name: "Serde", url: "https://serde.rs", collectionIds: [collection.id] }),
+      makeResource({ name: "Axum", url: "https://docs.rs/axum" }),
+    ];
+
+    await repository.importResources({ resources, collections: [collection] });
+
+    await expect(repository.listResources()).resolves.toHaveLength(3);
+    await expect(repository.listCollections()).resolves.toHaveLength(1);
+    // Ranked exactly like anything else saved: the batch path computes the
+    // vectors too, or every imported page would be lexical-only for ever.
+    const vectors = await repository.getEmbeddings(resources.map((resource) => resource.id));
+    expect(vectors.size).toBe(3);
+  });
+
+  it("is one change, not one per record", async () => {
+    // The reason this method exists. Five hundred calls to putResource would be
+    // five hundred notifications, and every open view re-reads the library on
+    // each one.
+    const repository = new IndexedDbRepository();
+    let notifications = 0;
+    const stop = onMemoryChanged(() => {
+      notifications += 1;
+    });
+
+    try {
+      await repository.importResources({
+        resources: [
+          makeResource({ url: "https://a.example/1", normalizedUrl: "a.example/1" }),
+          makeResource({ url: "https://b.example/2", normalizedUrl: "b.example/2" }),
+          makeResource({ url: "https://c.example/3", normalizedUrl: "c.example/3" }),
+        ],
+        collections: [],
+      });
+    } finally {
+      stop();
+    }
+
+    expect(notifications).toBe(1);
+  });
+
+  it("stores an imported record with the date it was bookmarked", async () => {
+    // An import is not a capture: how long the user has kept something is
+    // information, and the library sorts on it.
+    const repository = new IndexedDbRepository();
+    const createdAt = "2019-05-17T00:00:00.000Z";
+    const [row] = await repository
+      .importResources({ resources: [makeResource({ createdAt })], collections: [] })
+      .then(() => repository.listResources());
+
+    expect(row.createdAt).toBe(createdAt);
+    // `updatedAt` is derived on write, as it is everywhere else.
+    expect(new Date(row.updatedAt).getTime()).toBeGreaterThan(new Date(createdAt).getTime());
   });
 });
 

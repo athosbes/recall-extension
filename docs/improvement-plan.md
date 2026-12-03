@@ -165,7 +165,29 @@ Search tab. Two surfaces close that.
 
 ## D. Getting a library in
 
-**Independent.**
+**Independent. Done** — `lib/bookmarks.ts` with the tree walk and the import
+plan, `importResources` on the repository, `"optional_permissions":
+["bookmarks"]` in the manifest, and the import card in Settings.
+
+Three things the plan did not say:
+
+- The repository had no way to write a batch. Five hundred `putResource` calls
+  are five hundred transactions and — worse — five hundred change
+  notifications, each of which has every open view re-read the library. So
+  `writeResource` was split: `prepareResource` does the deriving and the
+  embedding, `importResources` writes the lot in one transaction and notifies
+  once. There is a test that counts the notifications.
+- The browser's own containers — "Bookmarks bar", "Other bookmarks" — are not
+  folders anybody chose, so they do not become collections; a folder the user
+  made inside one does. That is a depth rule, and it is the kind of off-by-one
+  that ships silently, so it is pinned by its own tests.
+- `dateAdded` becomes `createdAt`. How long you have kept something is
+  information and the library sorts on it, so an import is not a thousand pages
+  all saved today. A bookmark dated in the future is a wrong clock, not a fact.
+
+The permission is handed back when the import ends. Recall needs it for the
+seconds the read takes and never again, and one that stays granted is one the
+user has to remember to revoke.
 
 Recall starts empty and competes with the favourites the user has had for
 years. Importing them is the one change that makes the subject layer worth

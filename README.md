@@ -29,6 +29,10 @@ Everything lives in your browser's IndexedDB. No account, no server, no network 
   notes, URL, collection. Deleting offers an undo.
 - **Search that reads more than the title.** Matches names, tags, notes, concepts,
   descriptions and addresses, and tells you which field matched.
+- **Starts with what you already have.** Import your browser bookmarks: each folder
+  you made becomes a collection, pages you have already saved are matched by address
+  and left alone, and the permission to read them is asked for at the moment you run
+  the import and handed back when it finishes.
 - **Findable from where you already are.** Search from the popup, or type `rc` in the
   address bar and keep typing — the top matches appear under the bar and Enter opens
   one. Neither opens the library first, and neither needs any new permission.
@@ -86,6 +90,7 @@ Then load `dist/recall-chromium-extension` as an unpacked extension.
 | Search from a page               | Select text, right-click → **Search Recall for …**                                                                                   |
 | Search your library              | Type in the box at the top of the popup — <kbd>Enter</kbd> opens the best match                                                      |
 | Search from the address bar      | Type `rc`, then <kbd>Tab</kbd> or <kbd>Space</kbd>, then what you remember about the page                                            |
+| Import your bookmarks            | **Library & settings** → **Backup & data** → **Import browser bookmarks**                                                            |
 | Open the library                 | The **Library & settings** link at the bottom of the popup                                                                           |
 | Check if a page is saved         | The ✓ badge on the toolbar icon                                                                                                      |
 
@@ -108,6 +113,12 @@ reader is injected only into the tab you are capturing, only when you capture it
 
 The `rc` address-bar keyword is not a permission: Chrome only hands an extension what
 is typed after its own keyword, and only while that keyword is active.
+
+One permission is **optional**, so it is not in the install prompt:
+
+| Permission  | Why                                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------------------ |
+| `bookmarks` | Read your bookmark tree when you run the import. Asked for at that moment, and given back when it ends |
 
 ---
 
