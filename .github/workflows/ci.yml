@@ -59,9 +59,11 @@ jobs:
       - name: Package
         run: pnpm package:extension
 
-      # Catches the manifest mistakes Chrome only reports as an opaque
-      # "Could not load manifest" when a human tries to install the result.
-      - name: Validate manifest
+      # Catches the manifest mistakes a browser only reports as an opaque
+      # "Could not load manifest" when a human tries to install the result —
+      # for both packages, including the ones specific to each: a Firefox
+      # package with a service worker in it installs and then does nothing.
+      - name: Validate manifests
         run: pnpm validate:manifest
 
       # The end-to-end run loads the folder the Package step just produced into
@@ -89,9 +91,15 @@ jobs:
             test-results
           retention-days: 7
 
-      - name: Upload unpacked extension
+      # Both packages. The Chromium one is what the end-to-end run just drove;
+      # the Firefox one is the only way anybody can try the thing CI cannot —
+      # Playwright does not load extensions in Firefox, so the add-on has to be
+      # downloadable for a human to load it in about:debugging.
+      - name: Upload unpacked extensions
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: recall-unpacked-${{ github.sha }}
-          path: dist/recall-chromium-extension
+          path: |
+            dist/recall-chromium-extension
+            dist/recall-firefox-extension
           retention-days: 14

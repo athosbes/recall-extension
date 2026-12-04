@@ -8,6 +8,18 @@ All notable changes to Recall are documented here. The format follows
 
 ### Added
 
+- **A Firefox package, and everything a store submission asks for.** `pnpm
+package:extension` now writes two folders from one build: `recall-chromium-extension`
+  and `recall-firefox-extension`, each with the manifest its browser reads, and
+  `pnpm zip` archives both. The Firefox manifest is derived from the Chrome one rather
+  than kept beside it, so a permission or locale key added in one place is in both. Its
+  `strict_min_version` is 128.0, which is the first ESR at or above the 126 the APIs
+  actually need. Alongside it: a privacy policy at [PRIVACY.md](PRIVACY.md), the listing
+  copy and a justification for every permission in
+  [docs/store-listing.md](docs/store-listing.md), and `pnpm screenshots`, which drives
+  the packaged extension in a real browser and writes 1280×800 store screenshots of a
+  real library rather than a mock-up. **Not yet loaded in Firefox** — see "Firefox,
+  honestly" in the README for what that does and does not mean.
 - **Search can read the text of the page, if you let it.** **Store the text of the
   page**, off by default, keeps up to 20 KB of a captured page's readable text so that
   a search finds the paragraph you remember rather than only the fields the page labels
@@ -26,6 +38,21 @@ All notable changes to Recall are documented here. The format follows
 
 ### Changed
 
+- **Every extension API call goes through one namespace.** `client/src/lib/platform.ts`
+  prefers `browser` — the namespace whose promise behaviour is documented in both
+  engines, and which Chrome has had since 148 — and falls back to `chrome`. It replaced
+  a class of guard with it: `typeof chrome !== "undefined" && chrome.storage` was asking
+  two questions because reading a property of a missing global throws, and the shim
+  answers the first one, so the eight sites that asked it now ask only the second. The
+  end-to-end suite runs in a Chromium that exposes both namespaces, so the preferred
+  path is the one a real browser exercises.
+- **Notifications are sent in the shape the running browser accepts.** Chrome's
+  `NotificationOptions` has ten fields; Firefox implements four and rejects the call
+  outright on a fifth rather than ignoring it, so `priority`, `buttons` and
+  `requireInteraction` go only where they exist. The browser is identified by asking
+  whether it has an event for a notification button being clicked, which is the same
+  gap from the other end rather than a guess at the engine. The backup reminder keeps
+  its button in Chrome and loses it in Firefox; the body stays clickable in both.
 - **Screenshots and embeddings moved off the resource row into stores of their own.**
   IndexedDB has no projection — `getAll()` returns whole records — so every context
   read every screenshot in the library to show a view that was never going to draw one.

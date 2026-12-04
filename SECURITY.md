@@ -27,7 +27,11 @@ surfaces are:
   `connect-src 'none'` and `img-src 'self' data:` for extension pages, so this is
   enforced by the browser rather than by review — if you are adding something that
   needs the network, that policy is the conversation to have first, and
-  `scripts/validate-manifest.mjs` will fail the build until it happens.
+  `scripts/validate-manifest.mjs` will fail the build until it happens — for both
+  packages, since there are now two. The Firefox manifest is derived from the Chrome
+  one at packaging time rather than maintained beside it, so a tightening of the policy
+  cannot reach one package and miss the other; `scripts/firefox-manifest.mjs` states
+  every field that differs, and a test asserts that nothing else does.
 - Anything that writes the library outside the browser profile other than the two
   paths meant to: the **Export full backup** button, and the **Export a backup every
   day** setting, which is off until it is turned on. Both write unencrypted JSON, to

@@ -62,6 +62,16 @@ export interface FakeNotification {
   message: string;
   buttons?: { title: string }[];
   requireInteraction?: boolean;
+  /**
+   * Every field the worker actually sent, unfiltered.
+   *
+   * The named fields above are what a test usually wants to assert on. This one
+   * is for the test that cares about what was *not* sent: Firefox implements
+   * four notification fields and rejects the call on a fifth, so "which keys
+   * went over" is a question with a right answer rather than an implementation
+   * detail.
+   */
+  options: Record<string, unknown>;
 }
 
 /** A node of the bookmark tree, as much of one as the import reads. */
@@ -420,6 +430,7 @@ export function installChrome(options: InstallOptions = {}): FakeChrome {
           message: String(options.message ?? ""),
           buttons: options.buttons as { title: string }[] | undefined,
           requireInteraction: options.requireInteraction as boolean | undefined,
+          options: { ...options },
         });
         return id;
       },

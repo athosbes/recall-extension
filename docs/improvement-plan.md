@@ -446,6 +446,69 @@ paragraph someone actually remembers.
 
 ## I. Firefox, then the store
 
+**Done, with one honest hole in it.** What came out differently:
+
+- **The blockers were not the ones listed, and the audit found them.** Every API
+  this code calls was checked against MDN's compatibility data rather than
+  recalled. `chrome.action.openPopup`, `chrome.storage.session` and
+  `chrome.scripting` — the three the plan named — are all supported in Gecko
+  (109, 115, 102) and none of them needed anything. What did need something was
+  not on the list: `notifications`, where Firefox implements four of Chrome's
+  ten option fields and **rejects the call outright on a fifth** rather than
+  ignoring it, so the backup reminder would have been lost entirely rather than
+  arriving without its button. And `omnibox`, which the audit was expected to
+  rule out, turned out to be supported since Firefox 52 — the `rc` keyword
+  ships.
+- **The namespace shim is a preference, not a branch.** The plan says "a
+  `browser`/`chrome` shim" as though the two were alternatives per engine. They
+  are not: Firefox answers to both, and Chrome has had `browser` since 148. The
+  question worth deciding is which one to _ask_, and the answer is `browser` —
+  what MDN documents about Firefox's `chrome` namespace is that it accepts
+  callbacks, and it does not say what a call returns with no callback passed.
+  Every call here is awaited, so the namespace with a written-down promise
+  contract is the one to use. It is a Proxy rather than a captured value because
+  the unit suite installs its double per test, long after import.
+- **It deleted a guard rather than adding one.** Eight sites asked
+  `typeof chrome !== "undefined" && chrome.storage?.local`, two questions because
+  reading a property of a missing global throws. `api.storage` does not throw;
+  it is `undefined`, which is what the second question wanted anyway. The shim
+  made those sites shorter, which is not what a compatibility layer usually does
+  to a codebase.
+- **`strict_min_version` is a derived number, and the validator checks it as
+  one.** The floor is 126 — `tabs.captureVisibleTab` with nothing but
+  `activeTab` granted, the alternative being `<all_urls>`, which the README
+  promises Recall will not ask for. 128 is the first ESR at or above it. The
+  packaged manifest is checked against the floor rather than against the
+  constant, so "is this constant equal to that constant?" — which passes however
+  wrong both are — is not what is being asserted.
+- **Two manifests, one of them derived.** Chrome does not know
+  `browser_specific_settings` and Firefox has no service worker, so one shared
+  file was never going to work. Two hand-written ones would drift, and the one
+  that drifts is the one nobody loads — so `scripts/firefox-manifest.mjs` states
+  the two differences and a test asserts the complement: everything else comes
+  through untouched, whatever it happens to be.
+- **The screenshots are generated, and the capture popup is not among them.** An
+  extension page opened in a tab _is_ the active tab, so a popup driven by a
+  script fills its form in from itself — name "Recall Capture", the extension's
+  own id as a tag. That is the same wall `e2e/capture.spec.ts` documents. The
+  third screenshot is the editor instead: the same fields over a record that has
+  something in them, which is both the truer picture and the better one. A popup
+  shot has to be taken by hand.
+
+**Not verified: the Firefox package has never been loaded in Firefox.** Playwright
+does not load extensions in Gecko, so there is no way to add it to the suite
+here; what exists instead is a manifest validator that knows both engines'
+rules, a test over the derivation, and an audit against MDN's compatibility
+data. All three agree it should work, and none of them is Firefox saying so. The
+specific things that are supported on paper and unproven in practice: the event
+page starting at all, the `rc` keyword, the context menu, `captureVisibleTab`
+with only `activeTab`, and whether Gecko accepts this CSP — `style-src
+'unsafe-inline'` and `worker-src 'self'` are the two directives whose treatment
+in a Firefox MV3 extension was not confirmed. Also unverified: the store
+listings themselves, since neither has been submitted.
+
+What follows is the plan as it was written.
+
 Both are reach, not capability, which is why they are last.
 
 - **Firefox:** `browser_specific_settings` with an id and a minimum version, a

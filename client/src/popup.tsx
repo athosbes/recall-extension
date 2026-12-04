@@ -5,6 +5,7 @@ import { buildResourceDraft, downloadJson, readPageMetadata, relativeTime } from
 import { CueField } from "@/components/CueField";
 import { matchPendingScreenshot, PENDING_SCREENSHOT_KEY } from "@/lib/pending-screenshot";
 import { readCapturePageText, readConfirmBeforeSave } from "@/lib/settings";
+import { api } from "@/lib/platform";
 import { normalizeUrl, safeHttpUrl, safeImageDataUrl } from "@/lib/url";
 import type { Collection, MemoryResource, PortableResource, ResourceType } from "@/types/memory";
 import { imageToDataUrl } from "@/lib/image";
@@ -59,7 +60,7 @@ async function readPage(tab: chrome.tabs.Tab | undefined) {
  * took that screenshot on purpose and is owed an explanation of where it went.
  */
 async function takePendingScreenshot(tab: chrome.tabs.Tab | undefined) {
-  const bag = await chrome.storage.session.get(PENDING_SCREENSHOT_KEY);
+  const bag = await api.storage.session.get(PENDING_SCREENSHOT_KEY);
   const match = matchPendingScreenshot(bag?.[PENDING_SCREENSHOT_KEY], {
     tabId: tab?.id,
     normalizedUrl: normalizeUrl(tab?.url),
@@ -68,7 +69,7 @@ async function takePendingScreenshot(tab: chrome.tabs.Tab | undefined) {
   // A crop that was attached is spent; a stale one is gone. One waiting for
   // another page stays, so opening Recall there still picks it up.
   if (match.status === "ready" || match.status === "expired") {
-    await chrome.storage.session.remove(PENDING_SCREENSHOT_KEY);
+    await api.storage.session.remove(PENDING_SCREENSHOT_KEY);
   }
   return match;
 }
@@ -80,13 +81,13 @@ async function takePendingScreenshot(tab: chrome.tabs.Tab | undefined) {
  * one-click save below — and the count has to move for both.
  */
 async function bumpCaptureCount() {
-  const { capturesSinceBackup } = await chrome.storage.local.get("capturesSinceBackup");
+  const { capturesSinceBackup } = await api.storage.local.get("capturesSinceBackup");
   const count = typeof capturesSinceBackup === "number" ? capturesSinceBackup : 0;
-  await chrome.storage.local.set({ capturesSinceBackup: count + 1 });
+  await api.storage.local.set({ capturesSinceBackup: count + 1 });
 }
 
 function openDashboard(search = "") {
-  window.open(chrome.runtime.getURL(`index.html${search}`), "_blank");
+  window.open(api.runtime.getURL(`index.html${search}`), "_blank");
 }
 
 // Exported for the capture-flow tests. The branches worth covering — a page
@@ -162,12 +163,12 @@ export function Popup() {
       // first would flash an editable form over a record already written.
       let closing = false;
       try {
-        if (typeof chrome === "undefined" || !chrome.tabs) {
+        if (!api.tabs) {
           setDraft(buildResourceDraft({} as chrome.tabs.Tab, undefined));
           return;
         }
 
-        const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        const [activeTab] = await api.tabs.query({ active: true, currentWindow: true });
         setTab(activeTab);
         const [savedCollections, savedResources] = await Promise.all([
           repository.listCollections(),
@@ -314,7 +315,7 @@ export function Popup() {
       // No tab id is sent. The worker resolves the active tab itself, so that
       // which tab gets injected into and photographed is never something a
       // message gets to choose.
-      void chrome.runtime.sendMessage({ type: "START_AREA_CAPTURE" });
+      void api.runtime.sendMessage({ type: "START_AREA_CAPTURE" });
       toast.info(t("popupDragToSelect"));
       setTimeout(() => window.close(), 600);
     } catch {

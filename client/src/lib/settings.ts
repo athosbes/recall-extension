@@ -12,6 +12,8 @@
 // writes it, but a value left behind by an older build can be any shape, so
 // each reader states what it will accept.
 
+import { api } from "@/lib/platform";
+
 export const CONFIRM_BEFORE_SAVE = "confirmBeforeSave";
 
 /**
@@ -48,7 +50,7 @@ export const CAPTURE_PAGE_TEXT = "capturePageText";
  */
 export const CAPTURE_PAGE_TEXT_DEFAULT = false;
 
-const available = () => typeof chrome !== "undefined" && Boolean(chrome.storage?.local);
+const available = () => Boolean(api.storage?.local);
 
 /**
  * One reader for both switches, because the fallbacks are the interesting part
@@ -60,7 +62,7 @@ const available = () => typeof chrome !== "undefined" && Boolean(chrome.storage?
 async function readBoolean(key: string, fallback: boolean): Promise<boolean> {
   if (!available()) return fallback;
   try {
-    const stored = await chrome.storage.local.get(key);
+    const stored = await api.storage.local.get(key);
     const value = stored?.[key];
     return typeof value === "boolean" ? value : fallback;
   } catch {
@@ -70,7 +72,7 @@ async function readBoolean(key: string, fallback: boolean): Promise<boolean> {
 
 async function writeBoolean(key: string, value: boolean): Promise<void> {
   if (!available()) return;
-  await chrome.storage.local.set({ [key]: value });
+  await api.storage.local.set({ [key]: value });
 }
 
 /** Whether the popup should hold the capture form open instead of saving at once. */

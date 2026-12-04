@@ -1,6 +1,7 @@
 import type { PortableResource, ResourceType } from "@/types/memory";
 import { plural, t } from "@/lib/i18n";
 import { clampText, createId, LIMITS } from "@/lib/memory";
+import { api } from "@/lib/platform";
 import { domainOf, normalizeUrl } from "@/lib/url";
 
 export interface PageMetadata {
@@ -53,11 +54,11 @@ export async function readPageMetadata(
   const request = { type: "EXTRACT_PAGE_METADATA", includeText };
 
   try {
-    return (await chrome.tabs.sendMessage(tab.id, request)) as PageMetadata;
+    return (await api.tabs.sendMessage(tab.id, request)) as PageMetadata;
   } catch {
     try {
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
-      return (await chrome.tabs.sendMessage(tab.id, request)) as PageMetadata;
+      await api.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
+      return (await api.tabs.sendMessage(tab.id, request)) as PageMetadata;
     } catch {
       return undefined;
     }

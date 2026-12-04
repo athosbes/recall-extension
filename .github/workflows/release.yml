@@ -91,10 +91,13 @@ jobs:
       - name: Package
         run: pnpm package:extension
 
-      - name: Validate manifest
+      - name: Validate manifests
         run: pnpm validate:manifest
 
-      - name: Create archive
+      # One archive per store: the Chrome Web Store and addons.mozilla.org take
+      # different manifests, so a release that published one file would be
+      # publishing the wrong one to whichever store it was not built for.
+      - name: Create archives
         run: node scripts/zip-extension.mjs
 
       - name: Extract changelog section

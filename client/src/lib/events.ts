@@ -5,6 +5,8 @@
 // reaches its own document, so saving from the popup used to leave an open
 // dashboard stale and would throw outright inside the worker.
 
+import { api } from "@/lib/platform";
+
 const CHANNEL_NAME = "recall-memory";
 
 /**
@@ -49,9 +51,9 @@ function emit() {
  * extension page that registers no listener.
  */
 function wakeServiceWorker() {
-  if (typeof chrome === "undefined" || !chrome.runtime?.id) return;
+  if (!api.runtime?.id) return;
   try {
-    void chrome.runtime.sendMessage({ type: MEMORY_CHANGED_MESSAGE })?.catch(() => {});
+    void api.runtime.sendMessage({ type: MEMORY_CHANGED_MESSAGE })?.catch(() => {});
   } catch {
     // Thrown synchronously once the extension context is gone.
   }

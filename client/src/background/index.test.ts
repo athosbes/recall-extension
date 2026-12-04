@@ -550,6 +550,51 @@ describe("the backup reminder", () => {
     expect(chrome.notificationLog[0].buttons).toEqual([{ title: "Open backup settings" }]);
   });
 
+  describe("on a browser with no notification buttons", () => {
+    // Firefox, in the one way it differs here that is not cosmetic. It
+    // implements four notification fields — type, title, message, iconUrl — and
+    // rejects `create` outright on a fifth rather than ignoring it, so a
+    // `priority` sent there costs the whole notification. The double is given
+    // that shape by taking away the event Firefox does not have, which is the
+    // same thing `supportsRichNotifications` probes for.
+
+    it("sends only the fields every engine implements", async () => {
+      const fake = installChrome({ local: { lastBackupDate: Date.now() - sevenDays - 1 } });
+      delete (fake.notifications as { onButtonClicked?: unknown }).onButtonClicked;
+      chrome = fake;
+      detach = register();
+
+      chrome.alarms.onAlarm.emit({ name: "backup-check" });
+      await settle();
+
+      expect(chrome.notificationLog).toHaveLength(1);
+      expect(Object.keys(chrome.notificationLog[0].options).sort()).toEqual([
+        "iconUrl",
+        "message",
+        "title",
+        "type",
+      ]);
+    });
+
+    it("still registers, rather than throwing on a listener that is not there", async () => {
+      // `notifications.onButtonClicked.addListener` on a browser without the
+      // event is a TypeError during registration — which happens while the
+      // worker is starting, so it would take every other listener with it.
+      const fake = installChrome();
+      delete (fake.notifications as { onButtonClicked?: unknown }).onButtonClicked;
+      chrome = fake;
+
+      expect(() => (detach = register())).not.toThrow();
+      expect(chrome.notifications.onClicked.hasListeners()).toBe(true);
+
+      // And the body of a notification is still clickable, which is the half of
+      // the feature that survives.
+      chrome.notifications.onClicked.emit("recall-backup-reminder");
+      await settle();
+      expect(chrome.notificationLog).toEqual([]);
+    });
+  });
+
   it("reminds after fifty captures, whatever the date says", async () => {
     startWorker({ local: { lastBackupDate: Date.now(), capturesSinceBackup: 50 } });
 

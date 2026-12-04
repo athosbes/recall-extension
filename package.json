@@ -18,7 +18,8 @@
     "icons": "node scripts/generate-icons.mjs",
     "package:extension": "node scripts/package-extension.mjs",
     "validate:manifest": "node scripts/validate-manifest.mjs",
-    "zip": "pnpm build && pnpm package:extension && node scripts/zip-extension.mjs"
+    "zip": "pnpm build && pnpm package:extension && node scripts/zip-extension.mjs",
+    "screenshots": "node scripts/store-screenshots.mjs"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.15",

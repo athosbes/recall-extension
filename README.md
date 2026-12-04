@@ -56,13 +56,29 @@ Everything lives in your browser's IndexedDB. No account, no server, no network 
 
 ### From a release
 
-1. Download `recall-<version>.zip` from [Releases](../../releases).
-2. Unzip it.
-3. Open `chrome://extensions` and turn on **Developer mode**.
-4. Click **Load unpacked** and select the unzipped folder — the one containing
+Each release has two archives, because the two browsers want different manifests.
+
+**Chrome, Edge, Brave, Opera** — `recall-<version>-chromium.zip`:
+
+1. Download it from [Releases](../../releases) and unzip it.
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Click **Load unpacked** and select the unzipped folder — the one containing
    `manifest.json`.
 
-Not on the Chrome Web Store yet.
+**Firefox 128 or newer** — `recall-<version>-firefox.zip`:
+
+1. Download it and unzip it.
+2. Open `about:debugging#/runtime/this-firefox`.
+3. Click **Load Temporary Add-on** and select `manifest.json` inside the folder —
+   Firefox asks for the file, not the folder.
+
+A temporary add-on is gone at the next restart. An unsigned one cannot be installed
+permanently in a release build of Firefox, so a longer-lived local install needs
+Developer Edition or Nightly with `xpinstall.signatures.required` set to `false`. See
+[Firefox, honestly](#firefox-honestly) below for what has and has not been checked.
+
+On neither store yet; what a submission needs is written down in
+[docs/store-listing.md](docs/store-listing.md).
 
 ### From source
 
@@ -76,7 +92,14 @@ pnpm build
 pnpm package:extension
 ```
 
-Then load `dist/recall-chromium-extension` as an unpacked extension.
+That writes two folders, from one build:
+
+| Folder                           | For                                          |
+| -------------------------------- | -------------------------------------------- |
+| `dist/recall-chromium-extension` | Chrome and everything else built on Chromium |
+| `dist/recall-firefox-extension`  | Firefox 128+                                 |
+
+Each contains a short note saying how its browser wants to be given it.
 
 ---
 
@@ -235,6 +258,42 @@ focus as well as on hover.
 
 ---
 
+## Firefox, honestly
+
+Recall builds a Firefox package and the derivation is tested, but **no Gecko engine has
+been asked to run it**. Here is exactly what that means, so that nobody has to guess.
+
+What was done: every extension API this code calls was checked against MDN's
+compatibility data, one by one, and the three differences that matter were acted on.
+
+- **The namespace.** Chrome puts the extension APIs on `chrome`; Firefox and Safari put
+  them on `browser`, and Chrome has had `browser` too since 148. Every call now goes
+  through `client/src/lib/platform.ts`, which prefers `browser` — the namespace whose
+  promise behaviour is documented in both engines — and falls back to `chrome`. The
+  end-to-end suite runs against a Chromium that has both, so the preferred path is the
+  one a real browser exercises.
+- **The background.** Firefox has no extension service workers. Its package declares
+  `background.scripts` and runs the same bundle as an event page, which is close enough
+  to a service worker's lifecycle that nothing in the code noticed.
+- **Notifications.** Firefox implements four notification fields — `type`, `title`,
+  `message`, `iconUrl` — and rejects the call outright on a fifth rather than ignoring
+  it. So `priority`, `buttons` and `requireInteraction` are sent only where they exist.
+  The reminder keeps its button in Chrome and loses it in Firefox; the body stays
+  clickable in both, which is the half that matters.
+
+`strict_min_version` is **128.0**. The real floor is 126, where
+`tabs.captureVisibleTab` started working with only `activeTab` granted — the
+alternative being `<all_urls>`, which is the one thing the permission table above
+promises Recall does not ask for. 128 is the first Extended Support Release at or
+above that.
+
+What has **not** been done: nobody has loaded the package in Firefox. Manifest
+validation, the derivation test and the compatibility audit all agree it should work;
+none of them is Firefox saying so. The address-bar keyword, the context menu, the
+screenshot path and the daily backup are each supported on paper and unproven in
+practice. If you run it there, an issue saying what broke is worth more than this
+paragraph.
+
 ## Development
 
 ```bash
@@ -245,9 +304,10 @@ pnpm lint                 # ESLint
 pnpm test                 # Vitest
 pnpm test:e2e             # Playwright, against the packaged extension
 pnpm build                # production build into dist/public
-pnpm package:extension    # loadable folder in dist/recall-chromium-extension
-pnpm validate:manifest    # the checks Chrome performs, with readable errors
-pnpm zip                  # build, package and archive with a checksum
+pnpm package:extension    # loadable folders for Chromium and for Firefox
+pnpm validate:manifest    # the checks each browser performs, with readable errors
+pnpm screenshots          # store screenshots, from the real extension in a real browser
+pnpm zip                  # build, package and archive each one with a checksum
 ```
 
 To add a language, copy `client/public/_locales/en/messages.json` to
@@ -316,9 +376,9 @@ git tag v1.1.0
 git push origin v1.1.0
 ```
 
-The workflow lints, type-checks, tests, builds, packages, validates the manifest, then
-publishes a GitHub Release with the zip, its SHA-256, and the matching changelog
-section.
+The workflow lints, type-checks, tests, builds, packages, validates both manifests,
+then publishes a GitHub Release with the two zips — `-chromium` and `-firefox` — their
+SHA-256 sums, and the matching changelog section.
 
 ---
 
@@ -332,7 +392,9 @@ section.
   share a subject without sharing words, while term overlap supplies the explanation.
 - Optional end-to-end encrypted sync, for people who want their library on more than
   one machine.
-- Firefox support (the code is close; the manifest and packaging are not).
+- A signed Firefox add-on on addons.mozilla.org, and a Chrome Web Store listing.
+  The packages, the listing copy, the permission justifications and the privacy
+  policy are written; what is left is two developer accounts and an upload.
 - More languages. The catalogue and the checks are in place; each new locale is a
   file and a translation.
 

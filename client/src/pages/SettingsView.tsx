@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { repository } from "@/lib/memory";
+import { api } from "@/lib/platform";
 import { collectBookmarks, planBookmarkImport, type BookmarkImportPlan } from "@/lib/bookmarks";
 import { downloadJson } from "@/lib/capture";
 import {
@@ -50,8 +51,8 @@ export function SettingsView({ resources }: SettingsViewProps) {
 
   useEffect(() => {
     async function load() {
-      if (typeof chrome !== "undefined" && chrome.storage) {
-        const stored = await chrome.storage.local.get(["lastBackupDate", "capturesSinceBackup"]);
+      if (api.storage) {
+        const stored = await api.storage.local.get(["lastBackupDate", "capturesSinceBackup"]);
         setLastBackup(typeof stored.lastBackupDate === "number" ? stored.lastBackupDate : undefined);
         setCapturesSinceBackup(
           typeof stored.capturesSinceBackup === "number" ? stored.capturesSinceBackup : 0,
@@ -75,8 +76,8 @@ export function SettingsView({ resources }: SettingsViewProps) {
     try {
       const snapshot = await repository.exportSnapshot();
       downloadJson(`recall-backup-${new Date().toISOString().slice(0, 10)}.json`, snapshot);
-      if (typeof chrome !== "undefined" && chrome.storage) {
-        await chrome.storage.local.set({ lastBackupDate: Date.now(), capturesSinceBackup: 0 });
+      if (api.storage) {
+        await api.storage.local.set({ lastBackupDate: Date.now(), capturesSinceBackup: 0 });
       }
       setLastBackup(Date.now());
       setCapturesSinceBackup(0);
@@ -118,14 +119,14 @@ export function SettingsView({ resources }: SettingsViewProps) {
    * gesture. Awaiting anything first loses that.
    */
   const previewBookmarks = async () => {
-    if (typeof chrome === "undefined" || !chrome.permissions?.request) {
+    if (!api.permissions?.request) {
       toast.error(t("settingsOpenFromToolbarBookmarks"));
       return;
     }
 
     let granted = false;
     try {
-      granted = await chrome.permissions.request({ permissions: ["bookmarks"] });
+      granted = await api.permissions.request({ permissions: ["bookmarks"] });
     } catch (cause) {
       console.error("[Recall] Bookmark permission request failed:", cause);
     }
@@ -137,7 +138,7 @@ export function SettingsView({ resources }: SettingsViewProps) {
     setImporting(true);
     try {
       const [tree, existing, collections] = await Promise.all([
-        chrome.bookmarks.getTree(),
+        api.bookmarks.getTree(),
         repository.listResources(),
         repository.listCollections(),
       ]);
@@ -168,7 +169,7 @@ export function SettingsView({ resources }: SettingsViewProps) {
    */
   const releaseBookmarkPermission = async () => {
     try {
-      await chrome.permissions.remove({ permissions: ["bookmarks"] });
+      await api.permissions.remove({ permissions: ["bookmarks"] });
     } catch {
       // Keeping it is not a failure worth reporting over a finished import.
     }
@@ -379,14 +380,14 @@ function AutoBackupToggle() {
   }, []);
 
   const enable = async () => {
-    if (typeof chrome === "undefined" || !chrome.permissions?.request) {
+    if (!api.permissions?.request) {
       toast.error(t("settingsOpenFromToolbarDownloads"));
       return;
     }
 
     let granted = false;
     try {
-      granted = await chrome.permissions.request({ permissions: ["downloads"] });
+      granted = await api.permissions.request({ permissions: ["downloads"] });
     } catch (cause) {
       console.error("[Recall] Download permission request failed:", cause);
     }
@@ -405,7 +406,7 @@ function AutoBackupToggle() {
     setEnabled(false);
     await writeAutoBackup(false);
     try {
-      await chrome.permissions.remove({ permissions: ["downloads"] });
+      await api.permissions.remove({ permissions: ["downloads"] });
     } catch {
       // The setting is off either way, which is what stops the schedule.
     }

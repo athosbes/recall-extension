@@ -22,6 +22,7 @@
 // in Settings for that reason.
 
 import en from "@locales/en/messages.json";
+import { api } from "@/lib/platform";
 
 /** Every key in the English catalogue, which is the one that must be complete. */
 export type MessageKey = keyof typeof en;
@@ -53,7 +54,7 @@ function substitute(message: string, substitutions: string[]): string {
 export function t(key: MessageKey, ...substitutions: (string | number)[]): string {
   const values = substitutions.map(String);
 
-  const fromBrowser = globalThis.chrome?.i18n?.getMessage(key, values);
+  const fromBrowser = api.i18n?.getMessage(key, values);
   if (fromBrowser) return fromBrowser;
 
   const fallback = ENGLISH[key]?.message;

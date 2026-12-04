@@ -13,7 +13,12 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
-    include: ["client/**/*.test.ts", "client/**/*.test.tsx"],
+    // `scripts/` is in here because packaging is not a detail of the build: the
+    // Firefox manifest is derived from the Chrome one at package time, and a
+    // mistake in that derivation produces an add-on that installs and then does
+    // nothing. That is worth a test, and a test has to be somewhere the runner
+    // looks.
+    include: ["client/**/*.test.ts", "client/**/*.test.tsx", "scripts/**/*.test.mjs"],
     setupFiles: ["client/src/test/setup.ts"],
     // Well above what any single test needs, and that is the point.
     //

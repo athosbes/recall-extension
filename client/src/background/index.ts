@@ -8,6 +8,7 @@
 import { t } from "@/lib/i18n";
 import { clampText, createId, LIMITS, repository } from "@/lib/memory";
 import { MEMORY_CHANGED_MESSAGE, onMemoryChanged } from "@/lib/events";
+import { api, supportsRichNotifications } from "@/lib/platform";
 import {
   AUTO_BACKUP_ALARM,
   AUTO_BACKUP_PERIOD_MINUTES,
@@ -40,19 +41,19 @@ const AUTO_BACKUP_NOTIFICATION_ID = "recall-auto-backup-stopped";
 
 /** Opens one of the extension's own pages in a new tab. */
 function openExtensionPage(search = "") {
-  return chrome.tabs.create({ url: chrome.runtime.getURL(`index.html${search}`) });
+  return api.tabs.create({ url: api.runtime.getURL(`index.html${search}`) });
 }
 
 // --- install ----------------------------------------------------------------
 
 function handleInstalled() {
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
+  api.contextMenus.removeAll(() => {
+    api.contextMenus.create({
       id: "recall-save-selection",
       title: t("menuSaveSelection"),
       contexts: ["selection"],
     });
-    chrome.contextMenus.create({
+    api.contextMenus.create({
       id: "recall-save-page",
       title: t("menuSavePage"),
       contexts: ["page"],
@@ -61,25 +62,25 @@ function handleInstalled() {
     // for both contexts read "Save this page" over a link and then saved the
     // page you were on — the menu and the handler agreed with each other and
     // both ignored what the user had right-clicked.
-    chrome.contextMenus.create({
+    api.contextMenus.create({
       id: "recall-save-link",
       title: t("menuSaveLink"),
       contexts: ["link"],
     });
-    chrome.contextMenus.create({
+    api.contextMenus.create({
       id: "recall-search-selection",
       title: t("menuSearchSelection"),
       contexts: ["selection"],
     });
   });
 
-  chrome.alarms.create("backup-check", { periodInMinutes: 720 });
+  api.alarms.create("backup-check", { periodInMinutes: 720 });
   // Chrome drops an extension's alarms when it updates, so the schedule has to
   // be put back rather than assumed. This is why "backup-check" is created
   // here and not once at install: the same applies to the export, with the
   // difference that it is only scheduled when the setting is on.
   void reconcileAutoBackup();
-  void chrome.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
+  void api.action.setBadgeBackgroundColor({ color: BADGE_COLOR });
 }
 
 // --- "already saved" badge --------------------------------------------------
@@ -87,8 +88,8 @@ function handleInstalled() {
 async function refreshBadge(tabId: number, url: string | undefined) {
   try {
     const existing = url ? await repository.findByUrl(url) : undefined;
-    await chrome.action.setBadgeText({ tabId, text: existing ? SAVED_BADGE : "" });
-    await chrome.action.setTitle({
+    await api.action.setBadgeText({ tabId, text: existing ? SAVED_BADGE : "" });
+    await api.action.setTitle({
       tabId,
       title: existing ? t("actionTitleSaved", existing.name) : t("actionTitle"),
     });
@@ -105,7 +106,7 @@ function handleTabUpdated(tabId: number, changeInfo: chrome.tabs.OnUpdatedInfo, 
 
 async function handleTabActivated({ tabId }: chrome.tabs.OnActivatedInfo) {
   try {
-    const tab = await chrome.tabs.get(tabId);
+    const tab = await api.tabs.get(tabId);
     await refreshBadge(tabId, tab.url);
   } catch {
     /* tab gone */
@@ -114,7 +115,7 @@ async function handleTabActivated({ tabId }: chrome.tabs.OnActivatedInfo) {
 
 /** Re-reads the badge for every tab the user can currently see. */
 async function refreshVisibleBadges() {
-  const tabs = await chrome.tabs.query({ active: true });
+  const tabs = await api.tabs.query({ active: true });
   for (const tab of tabs) {
     if (tab.id !== undefined) await refreshBadge(tab.id, tab.url);
   }
@@ -240,8 +241,8 @@ async function capture(target: CaptureTarget) {
 
 function handleMenuClick(info: chrome.contextMenus.OnClickData, tab: chrome.tabs.Tab | undefined) {
   if (info.menuItemId === "recall-search-selection") {
-    void chrome.tabs.create({
-      url: chrome.runtime.getURL(`index.html?q=${encodeURIComponent(info.selectionText ?? "")}`),
+    void api.tabs.create({
+      url: api.runtime.getURL(`index.html?q=${encodeURIComponent(info.selectionText ?? "")}`),
     });
     return;
   }
@@ -303,7 +304,7 @@ function handleInputChanged(text: string, suggest: (suggestions: chrome.omnibox.
   void (async () => {
     // Set rather than left to the manifest's `%s`: the default line quotes the
     // query back, and the query is text somebody typed into a markup sink.
-    chrome.omnibox.setDefaultSuggestion({ description: defaultSuggestion(text) });
+    api.omnibox.setDefaultSuggestion({ description: defaultSuggestion(text) });
 
     const query = text.trim();
     lastQuery = query;
@@ -356,8 +357,8 @@ async function openFromAddressBar(text: string, disposition: `${chrome.omnibox.O
   if (saved) await repository.recordResourceView(saved.id, lastQuery);
 
   // The disposition is the user's: ctrl-enter and alt-enter mean something.
-  if (disposition === "currentTab") await chrome.tabs.update({ url });
-  else await chrome.tabs.create({ url, active: disposition === "newForegroundTab" });
+  if (disposition === "currentTab") await api.tabs.update({ url });
+  else await api.tabs.create({ url, active: disposition === "newForegroundTab" });
 }
 
 // --- area screenshot --------------------------------------------------------
@@ -372,9 +373,9 @@ interface SelectedArea {
 
 async function ensureContentScript(tabId: number) {
   try {
-    await chrome.tabs.sendMessage(tabId, { type: "RECALL_PING" });
+    await api.tabs.sendMessage(tabId, { type: "RECALL_PING" });
   } catch {
-    await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+    await api.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
   }
 }
 
@@ -429,7 +430,7 @@ async function cropDataUrl(dataUrl: string, area: SelectedArea): Promise<string>
 
 /** The tab in front of the user, resolved here rather than taken on trust. */
 async function activeTab() {
-  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  const [tab] = await api.tabs.query({ active: true, lastFocusedWindow: true });
   return tab;
 }
 
@@ -438,7 +439,7 @@ async function runAreaCapture() {
   if (tab?.id === undefined) return { success: false as const, error: t("errorNoActiveTab") };
 
   await ensureContentScript(tab.id);
-  const selection = (await chrome.tabs.sendMessage(tab.id, { type: "START_AREA_SELECTION" })) as
+  const selection = (await api.tabs.sendMessage(tab.id, { type: "START_AREA_SELECTION" })) as
     { success: true; area: SelectedArea } | { success: false; error: string };
 
   if (!selection?.success) return { success: false as const, error: selection?.error ?? t("errorCancelled") };
@@ -452,7 +453,7 @@ async function runAreaCapture() {
     return { success: false as const, error: t("errorTabChanged") };
   }
 
-  const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+  const dataUrl = await api.tabs.captureVisibleTab(tab.windowId, { format: "png" });
   const cropped = await cropDataUrl(dataUrl, selection.area);
 
   // The crop travels with its origin, so the popup can refuse to attach it to
@@ -464,7 +465,7 @@ async function runAreaCapture() {
     domain: domainOf(tab.url) || "another page",
     capturedAt: Date.now(),
   };
-  await chrome.storage.session.set({ [PENDING_SCREENSHOT_KEY]: pending });
+  await api.storage.session.set({ [PENDING_SCREENSHOT_KEY]: pending });
   return { success: true as const };
 }
 
@@ -480,7 +481,7 @@ async function runAreaCapture() {
  * one, because its `url` is the page it was injected into.
  */
 function fromExtensionPage(sender: chrome.runtime.MessageSender) {
-  return sender.id === chrome.runtime.id && (sender.url ?? "").startsWith(chrome.runtime.getURL(""));
+  return sender.id === api.runtime.id && (sender.url ?? "").startsWith(api.runtime.getURL(""));
 }
 
 function handleRuntimeMessage(
@@ -509,7 +510,7 @@ function handleRuntimeMessage(
           // The popup closed the moment the user clicked the page, so tell them
           // the crop is waiting rather than dropping it silently.
           try {
-            await chrome.action.openPopup();
+            await api.action.openPopup();
           } catch {
             await notify(SCREENSHOT_NOTIFICATION_ID, t("notifyScreenshotTitle"), t("notifyScreenshotBody"));
           }
@@ -527,26 +528,36 @@ function handleRuntimeMessage(
 // --- backup reminder --------------------------------------------------------
 
 async function bumpCaptureCount() {
-  const { capturesSinceBackup } = await chrome.storage.local.get("capturesSinceBackup");
+  const { capturesSinceBackup } = await api.storage.local.get("capturesSinceBackup");
   const count = typeof capturesSinceBackup === "number" ? capturesSinceBackup : 0;
-  await chrome.storage.local.set({ capturesSinceBackup: count + 1 });
+  await api.storage.local.set({ capturesSinceBackup: count + 1 });
 }
 
+/**
+ * One notification, in whatever shape the running browser accepts.
+ *
+ * `rich` is the half not every engine has. Chrome's `NotificationOptions` has
+ * ten fields; Firefox implements four — `type`, `title`, `message`, `iconUrl` —
+ * and rejects the call outright on an unexpected property rather than ignoring
+ * it, so sending `priority` there loses the whole notification, button or no
+ * button. The split is by field rather than by engine: everything below the
+ * spread is what both have, everything in `rich` is what one of them does, and
+ * `supportsRichNotifications` decides which browser is being talked to.
+ */
 function notify(
   id: string,
   title: string,
   message: string,
-  options: chrome.notifications.NotificationOptions = {},
+  rich: chrome.notifications.NotificationOptions = {},
 ) {
   // The id is explicit so the click handler below knows where to send you.
   // Without it Chrome assigns a random one and a click has nowhere to go.
-  return chrome.notifications.create(id, {
+  return api.notifications.create(id, {
     type: "basic",
-    iconUrl: chrome.runtime.getURL("icons/icon-128.png"),
+    iconUrl: api.runtime.getURL("icons/icon-128.png"),
     title,
     message,
-    priority: 1,
-    ...options,
+    ...(supportsRichNotifications() ? { priority: 1, ...rich } : {}),
   });
 }
 
@@ -556,7 +567,7 @@ function notify(
  * act on it.
  */
 async function handleNotificationClick(notificationId: string) {
-  await chrome.notifications.clear(notificationId);
+  await api.notifications.clear(notificationId);
 
   if (notificationId === BACKUP_NOTIFICATION_ID || notificationId === AUTO_BACKUP_NOTIFICATION_ID) {
     await openExtensionPage("?tab=settings");
@@ -565,9 +576,11 @@ async function handleNotificationClick(notificationId: string) {
 
   if (notificationId === SCREENSHOT_NOTIFICATION_ID) {
     // The crop is waiting in session storage for the popup to collect it.
-    // openPopup may refuse outside a user gesture, so fall back to the library.
+    // openPopup may refuse outside a user gesture — always on Firefox before
+    // 149, and on Chrome depending on how the notification was reached — so
+    // fall back to the library rather than treating the refusal as an error.
     try {
-      await chrome.action.openPopup();
+      await api.action.openPopup();
     } catch {
       await openExtensionPage();
     }
@@ -581,7 +594,7 @@ async function handleAlarm(alarm: chrome.alarms.Alarm) {
   }
   if (alarm.name !== "backup-check") return;
 
-  const { lastBackupDate, capturesSinceBackup } = await chrome.storage.local.get([
+  const { lastBackupDate, capturesSinceBackup } = await api.storage.local.get([
     "lastBackupDate",
     "capturesSinceBackup",
   ]);
@@ -616,8 +629,8 @@ async function handleAlarm(alarm: chrome.alarms.Alarm) {
  */
 async function reconcileAutoBackup(): Promise<boolean> {
   const enabled = await readAutoBackup();
-  if (enabled) chrome.alarms.create(AUTO_BACKUP_ALARM, { periodInMinutes: AUTO_BACKUP_PERIOD_MINUTES });
-  else await chrome.alarms.clear(AUTO_BACKUP_ALARM);
+  if (enabled) api.alarms.create(AUTO_BACKUP_ALARM, { periodInMinutes: AUTO_BACKUP_PERIOD_MINUTES });
+  else await api.alarms.clear(AUTO_BACKUP_ALARM);
   return enabled;
 }
 
@@ -630,15 +643,15 @@ async function reconcileAutoBackup(): Promise<boolean> {
  * makes `removeFile` reject, and that is not a reason to leave the rest.
  */
 async function pruneOldBackups() {
-  const items = await chrome.downloads.search({});
+  const items = await api.downloads.search({});
   for (const id of supersededBackups(items)) {
     try {
-      await chrome.downloads.removeFile(id);
+      await api.downloads.removeFile(id);
     } catch {
       // Already gone from disk. Erasing the record below is still right.
     }
     try {
-      await chrome.downloads.erase({ id });
+      await api.downloads.erase({ id });
     } catch {
       // Chrome kept the row. Harmless: the next run will try again.
     }
@@ -660,13 +673,13 @@ async function pruneOldBackups() {
  */
 async function runScheduledBackup() {
   if (!(await readAutoBackup())) {
-    await chrome.alarms.clear(AUTO_BACKUP_ALARM);
+    await api.alarms.clear(AUTO_BACKUP_ALARM);
     return;
   }
 
-  if (!(await chrome.permissions.contains({ permissions: ["downloads"] }))) {
+  if (!(await api.permissions.contains({ permissions: ["downloads"] }))) {
     await writeAutoBackup(false);
-    await chrome.alarms.clear(AUTO_BACKUP_ALARM);
+    await api.alarms.clear(AUTO_BACKUP_ALARM);
     await notify(
       AUTO_BACKUP_NOTIFICATION_ID,
       t("notifyAutoBackupStoppedTitle"),
@@ -678,7 +691,7 @@ async function runScheduledBackup() {
 
   try {
     const snapshot = await repository.exportSnapshot();
-    await chrome.downloads.download({
+    await api.downloads.download({
       url: snapshotDataUrl(snapshot),
       filename: backupFilename(new Date()),
       conflictAction: "uniquify",
@@ -691,7 +704,7 @@ async function runScheduledBackup() {
     // "last backup" line in settings count a scheduled file as a backup. They
     // did not before, and the result was a nag about backing up addressed to
     // the one person who had automated it.
-    await chrome.storage.local.set({ lastBackupDate: Date.now(), capturesSinceBackup: 0 });
+    await api.storage.local.set({ lastBackupDate: Date.now(), capturesSinceBackup: 0 });
 
     await pruneOldBackups();
   } catch (cause) {
@@ -736,29 +749,32 @@ async function handleStorageChanged(changes: Record<string, chrome.storage.Stora
  * long as the worker does.
  */
 export function register(): () => void {
-  chrome.runtime.onInstalled.addListener(handleInstalled);
+  api.runtime.onInstalled.addListener(handleInstalled);
 
-  chrome.tabs.onUpdated.addListener(handleTabUpdated);
-  chrome.tabs.onActivated.addListener((activeInfo) => void handleTabActivated(activeInfo));
+  api.tabs.onUpdated.addListener(handleTabUpdated);
+  api.tabs.onActivated.addListener((activeInfo) => void handleTabActivated(activeInfo));
 
-  chrome.contextMenus.onClicked.addListener(handleMenuClick);
-  chrome.runtime.onMessage.addListener(handleRuntimeMessage);
+  api.contextMenus.onClicked.addListener(handleMenuClick);
+  api.runtime.onMessage.addListener(handleRuntimeMessage);
 
-  chrome.notifications.onClicked.addListener((notificationId) => {
+  api.notifications.onClicked.addListener((notificationId) => {
     void handleNotificationClick(notificationId);
   });
-  chrome.notifications.onButtonClicked.addListener((notificationId) => {
+  // Optional because a browser with no notification buttons has no event for
+  // one being clicked, and Firefox is that browser. Same gap as the `rich`
+  // fields in `notify`, seen from the listening end.
+  api.notifications.onButtonClicked?.addListener((notificationId) => {
     void handleNotificationClick(notificationId);
   });
 
-  chrome.omnibox.onInputChanged.addListener(handleInputChanged);
-  chrome.omnibox.onInputEntered.addListener((text, disposition) => {
+  api.omnibox.onInputChanged.addListener(handleInputChanged);
+  api.omnibox.onInputEntered.addListener((text, disposition) => {
     void openFromAddressBar(text, disposition);
   });
 
-  chrome.alarms.onAlarm.addListener((alarm) => void handleAlarm(alarm));
+  api.alarms.onAlarm.addListener((alarm) => void handleAlarm(alarm));
 
-  chrome.storage.onChanged.addListener((changes, area) => void handleStorageChanged(changes, area));
+  api.storage.onChanged.addListener((changes, area) => void handleStorageChanged(changes, area));
 
   // Saving or deleting in any context should drop the cached library and update
   // the badge immediately rather than waiting for the next navigation. This is
@@ -769,5 +785,5 @@ export function register(): () => void {
 // A service worker is started by being loaded: there is no other entry point,
 // and the listeners have to exist by the time this first run returns. The guard
 // is for the only other context that loads this file — a test, which has no
-// `chrome` global yet at import and calls `register()` itself.
-if (typeof chrome !== "undefined" && chrome.runtime?.id) register();
+// extension API yet at import and calls `register()` itself.
+if (api.runtime?.id) register();
