@@ -7,6 +7,7 @@ import {
   Loader2,
   Palette,
   ShieldCheck,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -18,10 +19,13 @@ import { collectBookmarks, planBookmarkImport, type BookmarkImportPlan } from "@
 import { downloadJson } from "@/lib/capture";
 import {
   AUTO_BACKUP_DEFAULT,
+  CAPTURE_PAGE_TEXT_DEFAULT,
   CONFIRM_BEFORE_SAVE_DEFAULT,
   readAutoBackup,
+  readCapturePageText,
   readConfirmBeforeSave,
   writeAutoBackup,
+  writeCapturePageText,
   writeConfirmBeforeSave,
 } from "@/lib/settings";
 import { BACKUP_FOLDER, BACKUP_KEEP } from "@/lib/backup";
@@ -339,6 +343,7 @@ export function SettingsView({ resources }: SettingsViewProps) {
       <section className="rounded-2xl border border-line bg-surface/40 p-8">
         <h2 className="mb-4 font-serif text-xl font-bold">{t("settingsCaptureHeading")}</h2>
         <ConfirmBeforeSaveToggle />
+        <PageTextToggle />
       </section>
 
       <section className="rounded-2xl border border-line bg-surface/40 p-8">
@@ -460,6 +465,113 @@ function ConfirmBeforeSaveToggle() {
         }}
       />
     </div>
+  );
+}
+
+/**
+ * The switch that lets a capture keep the page's text, and the one that takes
+ * it back.
+ *
+ * Two controls in one block because an opt-in you cannot undo is not an opt-in.
+ * Turning the switch off stops the next capture from reading a page; it does
+ * nothing about the pages already read, and quietly deleting them from under a
+ * toggle would be its own surprise. So the count is shown whenever there is
+ * one, and forgetting is a second, deliberate click.
+ *
+ * The warning is not in a tooltip. It is the sentence the setting exists to be
+ * read beside, and it says the three things that are true and not obvious: it
+ * is the whole body, a page behind a login is a page, and it goes into every
+ * export from here on.
+ */
+function PageTextToggle() {
+  const [enabled, setEnabled] = useState(CAPTURE_PAGE_TEXT_DEFAULT);
+  const [stored, setStored] = useState(0);
+  const [confirming, setConfirming] = useState(false);
+  const [forgetting, setForgetting] = useState(false);
+
+  useEffect(() => {
+    void readCapturePageText().then(setEnabled);
+    // A failure here only costs the count, and the count is an offer to delete
+    // something — so not showing it is the right way to be wrong.
+    void repository
+      .countPageText()
+      .then(setStored)
+      .catch(() => setStored(0));
+  }, []);
+
+  const forget = async () => {
+    setForgetting(true);
+    try {
+      const removed = await repository.clearPageText();
+      setStored(0);
+      setConfirming(false);
+      toast.success(plural(removed, "settingsPageTextForgotOne", "settingsPageTextForgotMany"));
+    } catch {
+      toast.error(t("settingsPageTextForgetFailed"));
+    } finally {
+      setForgetting(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="mt-6 flex items-center justify-between rounded-xl border border-line bg-wash/30 p-4">
+        <div className="space-y-0.5 pr-6">
+          <Label htmlFor="capture-page-text" className="text-sm font-bold">
+            {t("settingsPageTextLabel")}
+          </Label>
+          <p className="text-[10px] leading-relaxed text-ink-faint">{t("settingsPageTextHint")}</p>
+        </div>
+        <Switch
+          id="capture-page-text"
+          checked={enabled}
+          onCheckedChange={async (checked) => {
+            setEnabled(checked);
+            await writeCapturePageText(checked);
+            toast.info(checked ? t("settingsPageTextOn") : t("settingsPageTextOff"));
+          }}
+        />
+      </div>
+
+      <p className="mt-4 text-xs leading-relaxed text-caution-ink">{t("settingsPageTextWarning")}</p>
+
+      {stored > 0 && (
+        <div className="mt-4 space-y-3 rounded-xl border border-caution-ink/30 bg-caution-wash p-4">
+          <p className="text-xs text-ink">
+            {plural(stored, "settingsPageTextStoredOne", "settingsPageTextStoredMany")}
+          </p>
+          {confirming ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                className="gap-2 bg-ember text-white hover:bg-ember-deep"
+                onClick={() => void forget()}
+                disabled={forgetting}
+              >
+                {forgetting ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
+                {t("settingsPageTextForgetConfirm")}
+              </Button>
+              <Button
+                variant="ghost"
+                className="text-ink-faint"
+                onClick={() => setConfirming(false)}
+                disabled={forgetting}
+              >
+                {t("settingsCancel")}
+              </Button>
+              <span className="text-[10px] text-caution-ink">{t("settingsPageTextForgetHint")}</span>
+            </div>
+          ) : (
+            <Button
+              variant="outline"
+              className="gap-2 border-caution-ink/40 text-caution-ink hover:bg-caution-wash"
+              onClick={() => setConfirming(true)}
+            >
+              <Trash2 size={16} /> {t("settingsPageTextForget")}
+            </Button>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 

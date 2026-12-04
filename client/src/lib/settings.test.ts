@@ -1,5 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CONFIRM_BEFORE_SAVE, readConfirmBeforeSave, writeConfirmBeforeSave } from "./settings";
+import {
+  CAPTURE_PAGE_TEXT,
+  CONFIRM_BEFORE_SAVE,
+  readCapturePageText,
+  readConfirmBeforeSave,
+  writeCapturePageText,
+  writeConfirmBeforeSave,
+} from "./settings";
 
 function fakeStorage(initial: Record<string, unknown> = {}) {
   const bag = { ...initial };
@@ -51,5 +58,50 @@ describe("confirm before save", () => {
       },
     });
     await expect(readConfirmBeforeSave()).resolves.toBe(true);
+  });
+});
+
+// The switch whose default is a privacy decision rather than a convenience.
+// Every one of these asserts the same thing from a different direction: the
+// answer is false unless someone stored `true`, because the alternative is a
+// capture that keeps the body of a page nobody meant to keep.
+describe("storing the text of the page", () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is off until it is turned on", async () => {
+    vi.stubGlobal("chrome", { storage: fakeStorage() });
+    await expect(readCapturePageText()).resolves.toBe(false);
+  });
+
+  it("reads back what the switch stored", async () => {
+    const storage = fakeStorage();
+    vi.stubGlobal("chrome", { storage });
+    await writeCapturePageText(true);
+    expect(storage.bag[CAPTURE_PAGE_TEXT]).toBe(true);
+    await expect(readCapturePageText()).resolves.toBe(true);
+  });
+
+  it("ignores a stored value that is not a boolean", async () => {
+    vi.stubGlobal("chrome", { storage: fakeStorage({ [CAPTURE_PAGE_TEXT]: "yes" }) });
+    await expect(readCapturePageText()).resolves.toBe(false);
+  });
+
+  // A storage read that fails must not be read as consent.
+  it("falls back to off when storage is absent or throws", async () => {
+    vi.stubGlobal("chrome", undefined);
+    await expect(readCapturePageText()).resolves.toBe(false);
+
+    vi.stubGlobal("chrome", {
+      storage: {
+        local: {
+          get: vi.fn(async () => {
+            throw new Error("storage is gone");
+          }),
+        },
+      },
+    });
+    await expect(readCapturePageText()).resolves.toBe(false);
   });
 });

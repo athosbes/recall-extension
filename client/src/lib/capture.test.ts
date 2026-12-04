@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { buildResourceDraft, formatCues, parseCues, type PageMetadata } from "./capture";
+import { afterEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { buildResourceDraft, formatCues, parseCues, readPageMetadata, type PageMetadata } from "./capture";
 import { LIMITS } from "./memory";
+import { installChrome, uninstallChrome } from "@/test/chrome";
 
 const tab = { id: 1, url: "https://example.com/article", title: "Tab title" } as chrome.tabs.Tab;
 
@@ -14,6 +17,9 @@ function pageSaid(overrides: Partial<PageMetadata> = {}): PageMetadata {
     type: "page",
     concepts: ["indexeddb"],
     tags: ["storage"],
+    // What a page returns when the body was not asked for, which is the
+    // default: the setting is off and the request says so.
+    pageText: "",
     ...overrides,
   };
 }
@@ -106,5 +112,60 @@ describe("the cue field, between its array and its text", () => {
 
     const many = Array.from({ length: LIMITS.entries + 10 }, (_, index) => `cue ${index}`);
     expect(parseCues(many.join("\n"))).toHaveLength(LIMITS.entries);
+  });
+});
+
+describe("the text of the page", () => {
+  afterEach(() => {
+    uninstallChrome();
+  });
+
+  // The body is read only when the message asks for it, and the message is
+  // what carries the setting into a script that cannot read `chrome.storage`.
+  // If this ever stopped being passed through, the feature would not break —
+  // it would quietly start storing page bodies for everyone.
+  it("is asked for only when the caller says so", async () => {
+    const chrome = installChrome({ tabs: [{ id: 1, url: "https://example.com/article" }] });
+    const asked: unknown[] = [];
+    chrome.respondInTab(1, (message) => {
+      asked.push(message);
+      return pageSaid({ pageText: "the body" });
+    });
+
+    const tabInBrowser = { id: 1, url: "https://example.com/article" } as chrome.tabs.Tab;
+    await readPageMetadata(tabInBrowser);
+    await readPageMetadata(tabInBrowser, { includeText: true });
+
+    expect(asked).toEqual([
+      { type: "EXTRACT_PAGE_METADATA", includeText: false },
+      { type: "EXTRACT_PAGE_METADATA", includeText: true },
+    ]);
+  });
+
+  it("goes on the draft, cut to the ceiling the store enforces", () => {
+    const draft = buildResourceDraft(tab, pageSaid({ pageText: "p".repeat(LIMITS.pageText + 5_000) }));
+    expect(draft.pageText).toHaveLength(LIMITS.pageText);
+  });
+
+  // An empty string is what a page returns when it was not asked, and it has
+  // to arrive as "no page text" rather than as a stored empty row.
+  it("is absent on a draft when the page was not asked for it", () => {
+    expect(buildResourceDraft(tab, pageSaid()).pageText).toBeUndefined();
+    expect(buildResourceDraft(tab, undefined).pageText).toBeUndefined();
+  });
+
+  /**
+   * The content script cannot import `LIMITS`, so it carries the figure itself.
+   * Two caps that disagree would mean a capture silently cut on the way in —
+   * or, the other way round, a 20 KB ceiling enforced nowhere.
+   */
+  it("is capped at the same length in the content script, which cannot import it", () => {
+    const script = readFileSync(path.resolve(import.meta.dirname, "../../public/content.js"), "utf8");
+    // Matched as "a times b" rather than evaluated: the figure is written the
+    // way it is read, and a test that ran the file's arithmetic would be a test
+    // that ran whatever that line said.
+    const declared = /const PAGE_TEXT_LIMIT = (\d+) \* (\d+);/.exec(script);
+    expect(declared, "content.js no longer declares PAGE_TEXT_LIMIT as a product").not.toBeNull();
+    expect(Number(declared![1]) * Number(declared![2])).toBe(LIMITS.pageText);
   });
 });

@@ -97,6 +97,7 @@ Then load `dist/recall-chromium-extension` as an unpacked extension.
 | Get back to what you just read   | The **Recently opened** row at the top of the library                                                                                |
 | Move through the library         | <kbd>Tab</kbd> to a page's title, then <kbd>↑</kbd> <kbd>↓</kbd> between pages, <kbd>Home</kbd> / <kbd>End</kbd> for either end      |
 | Choose light or dark             | **Library & settings** → **Backup & data** → **Appearance** — or leave it following your browser                                     |
+| Search inside the pages you kept | **Library & settings** → **Capture** → **Store the text of the page** — off by default; read the note beside it first                |
 | Open the library                 | The **Library & settings** link at the bottom of the popup                                                                           |
 | Check if a page is saved         | The ✓ badge on the toolbar icon                                                                                                      |
 
@@ -181,6 +182,36 @@ and pressing **Save** settles that.
 Turning off **Review before saving** in the settings makes the toolbar icon a
 one-click save: the page goes in as the page describes itself, and you edit it later
 from the library if you want to.
+
+### The text of the page
+
+**Store the text of the page** is off, and it is the one setting worth reading about
+before you turn it on. With it on, a capture also keeps up to 20 KB of the page's
+readable text — what `innerText` gives for its `<article>`, its `<main>`, or failing
+both its `<body>` — so that a search can find the paragraph you remember rather than
+only the fields the page labels itself with. That is the single biggest thing search
+cannot do without it.
+
+What it costs is the honest version of the warning two paragraphs up. One paragraph of
+a page behind a login becomes the whole of it: the message, the figure, the private
+document. It is stored unencrypted in the browser profile, it goes into every backup
+you export from then on, and the setting is per-device rather than per-page — so until
+you turn it off it applies to the next thing you capture, whatever that turns out to
+be. The capture form says so at the moment of saving, with a button that drops the text
+for that one page.
+
+Everything else about it follows from what it is. The body is the page's own words, so
+search weights a match there below your notes and discounts it on a record nobody
+reviewed; it is never shown back to you on a card; it lends no vocabulary to the
+subjects behind tag suggestions; and it is left out of the embedding, where 20 KB of
+prose through a 128-bucket hash would be noise in every bucket. A query shorter than
+four characters does not look at it at all — in twenty thousand characters, three
+letters match nearly everything.
+
+Turning the setting off stops the next capture from reading a page. It does not delete
+what earlier captures kept: the settings page says how many pages are carrying their
+text and offers to forget all of it, as a second, deliberate click. The records stay;
+only the text goes.
 
 ---
 

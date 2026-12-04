@@ -4,7 +4,7 @@ import { repository } from "@/lib/memory";
 import { buildResourceDraft, downloadJson, readPageMetadata, relativeTime } from "@/lib/capture";
 import { CueField } from "@/components/CueField";
 import { matchPendingScreenshot, PENDING_SCREENSHOT_KEY } from "@/lib/pending-screenshot";
-import { readConfirmBeforeSave } from "@/lib/settings";
+import { readCapturePageText, readConfirmBeforeSave } from "@/lib/settings";
 import { normalizeUrl, safeHttpUrl, safeImageDataUrl } from "@/lib/url";
 import type { Collection, MemoryResource, PortableResource, ResourceType } from "@/types/memory";
 import { imageToDataUrl } from "@/lib/image";
@@ -37,6 +37,19 @@ import "@/index.css";
 // Before anything renders: the popup mounts its own tree with no ThemeProvider,
 // and a scheme applied in an effect would show one white frame on every open.
 const POPUP_THEME = applyStoredTheme();
+
+/**
+ * Asks the page about itself, with the page-text setting answered first.
+ *
+ * The setting is read here rather than in `readPageMetadata` because this is
+ * the path that has it: the content script cannot see `chrome.storage`, and the
+ * extraction only happens if the message asks for it — so "off" means the body
+ * of the page is never read, not read and discarded.
+ */
+async function readPage(tab: chrome.tabs.Tab | undefined) {
+  if (!tab) return undefined;
+  return readPageMetadata(tab, { includeText: await readCapturePageText() });
+}
 
 /**
  * Collects a crop the service worker left behind, if it belongs to this page.
@@ -188,7 +201,7 @@ export function Popup() {
           return;
         }
 
-        const metadata = activeTab ? await readPageMetadata(activeTab) : undefined;
+        const metadata = await readPage(activeTab);
         const fresh: PortableResource = buildResourceDraft(activeTab ?? ({} as chrome.tabs.Tab), metadata);
         if (pending.status === "ready") fresh.screenshot = pending.dataUrl;
 
@@ -277,7 +290,7 @@ export function Popup() {
   /** Deliberate opt-out of dedup, for a page whose content genuinely changed. */
   const handleSaveAsNew = async () => {
     if (!draft) return;
-    const metadata = tab ? await readPageMetadata(tab) : undefined;
+    const metadata = await readPage(tab);
     const fresh = buildResourceDraft(tab ?? ({} as chrome.tabs.Tab), metadata);
     await persist(
       {
@@ -538,6 +551,27 @@ export function Popup() {
               </div>
             )}
           </div>
+
+          {/* Shown only when the setting put it there, because this is the last
+              moment before a page's own body is written to disk — and the form
+              that shows what is about to be saved should show that too. The
+              button is the per-capture answer to the switch in Settings: this
+              page, not this time. */}
+          {draft.pageText && (
+            <div className="flex items-start justify-between gap-2 rounded-md border border-caution-ink/30 bg-caution-wash p-3">
+              <p className="text-[10px] leading-relaxed text-caution-ink">
+                {t("popupPageTextIncluded", draft.pageText.length.toLocaleString())}
+              </p>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 shrink-0 text-[10px] text-caution-ink hover:bg-caution-wash hover:text-caution-ink"
+                onClick={() => update({ pageText: undefined })}
+              >
+                {t("popupPageTextDrop")}
+              </Button>
+            </div>
+          )}
 
           <div className="flex flex-col gap-3 pt-2">
             <div className="flex gap-3">

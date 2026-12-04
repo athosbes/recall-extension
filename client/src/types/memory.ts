@@ -79,6 +79,22 @@ export interface PortableResource extends MemoryResource {
   /** Base64 data URL of a captured screen region. See lib/url.ts. */
   screenshot?: string;
   embedding?: number[];
+  /**
+   * The page's own readable text as it was at capture time, capped at
+   * `LIMITS.pageText`, and absent unless the setting was on.
+   *
+   * It exists so that a search can find the paragraph someone remembers rather
+   * than only the fields a page labels itself with. Everything else follows
+   * from what it is: the page wrote every byte of it, so `lib/retrieval.ts`
+   * weights it below the notes and discounts it on an unreviewed record; the
+   * subject corpus never sees it; and `embeddingInputOf` does not take it,
+   * because 20 KB of prose through a 128-bucket hash is noise in every bucket.
+   *
+   * Absent means "nothing to say", never "delete what is stored" — unlike the
+   * screenshot, no form shows this field back to the user, so a save could not
+   * be an instruction to remove it.
+   */
+  pageText?: string;
 }
 
 export interface Collection {

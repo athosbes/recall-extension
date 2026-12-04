@@ -426,6 +426,12 @@
   "popupPageFilledThese": {
     "message": "This page filled these in — worth a look"
   },
+  "popupPageTextDrop": {
+    "message": "Not this page"
+  },
+  "popupPageTextIncluded": {
+    "message": "Saving $1 characters of this page's own text with the record."
+  },
   "popupRecapture": {
     "message": "Recapture"
   },
@@ -635,6 +641,45 @@
   },
   "settingsOpenFromToolbarDownloads": {
     "message": "Open Recall from its toolbar icon to turn this on."
+  },
+  "settingsPageTextForget": {
+    "message": "Forget the text already saved"
+  },
+  "settingsPageTextForgetConfirm": {
+    "message": "Forget it now"
+  },
+  "settingsPageTextForgetFailed": {
+    "message": "Could not forget the stored text."
+  },
+  "settingsPageTextForgetHint": {
+    "message": "This cannot be undone. The records stay; only the text goes."
+  },
+  "settingsPageTextForgotMany": {
+    "message": "Forgot the text of $1 pages."
+  },
+  "settingsPageTextForgotOne": {
+    "message": "Forgot the text of 1 page."
+  },
+  "settingsPageTextHint": {
+    "message": "A capture also keeps up to 20 KB of what the page says, so a search can find the paragraph you remember and not only the title."
+  },
+  "settingsPageTextLabel": {
+    "message": "Store the text of the page"
+  },
+  "settingsPageTextOff": {
+    "message": "Captures will stop reading the text of pages."
+  },
+  "settingsPageTextOn": {
+    "message": "Captures will keep the text of the page."
+  },
+  "settingsPageTextStoredMany": {
+    "message": "$1 pages are carrying their text."
+  },
+  "settingsPageTextStoredOne": {
+    "message": "1 page is carrying its text."
+  },
+  "settingsPageTextWarning": {
+    "message": "This is the body of the page rather than a summary of it: on a page behind a login that is the message, the figure or the document itself. It is stored unencrypted in your browser profile, and it goes into every backup you export from then on. Nothing in Recall shows it back to you and nothing else reads it — not the cards, not the tag suggestions — but a search does, which is the point of keeping it."
   },
   "settingsPlanDuplicates": {
     "message": " $1 already in your library."

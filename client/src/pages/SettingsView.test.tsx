@@ -5,7 +5,7 @@ import { Toaster } from "sonner";
 import { SettingsView } from "./SettingsView";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { repository } from "@/lib/memory";
-import { AUTO_BACKUP, CONFIRM_BEFORE_SAVE } from "@/lib/settings";
+import { AUTO_BACKUP, CAPTURE_PAGE_TEXT, CONFIRM_BEFORE_SAVE } from "@/lib/settings";
 import { BACKUP_FOLDER } from "@/lib/backup";
 import { THEME_KEY } from "@/lib/theme";
 import { installChrome, uninstallChrome, type FakeBookmarkNode, type FakeChrome } from "@/test/chrome";
@@ -531,5 +531,93 @@ describe("SettingsView's colour scheme", () => {
     for (const input of screen.getAllByRole("radio")) {
       expect(input.getAttribute("tabindex")).toBeNull();
     }
+  });
+});
+
+// The switch that decides whether a capture keeps the body of the page, and
+// the one that takes back what earlier captures kept. What matters here is not
+// the boolean — settings.test.ts has that — but that the sentence saying what
+// the switch does is on screen beside it, and that forgetting takes two
+// deliberate clicks and leaves the records alone.
+describe("SettingsView's page-text switch", () => {
+  const switchFor = () => screen.findByRole("switch", { name: /Store the text of the page/ });
+
+  it("is off until somebody turns it on", async () => {
+    openSettings();
+    expect((await switchFor()).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("writes what the capture path reads", async () => {
+    openSettings();
+    await userEvent.setup().click(await switchFor());
+
+    await waitFor(() => expect(chrome.local[CAPTURE_PAGE_TEXT]).toBe(true));
+  });
+
+  it("shows the stored value rather than the default", async () => {
+    chrome = installChrome({ local: { [CAPTURE_PAGE_TEXT]: true } });
+    openSettings();
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("switch", { name: /Store the text of the page/ }).getAttribute("aria-checked"),
+      ).toBe("true"),
+    );
+  });
+
+  // The three things that are true and not obvious: it is the whole body, a
+  // page behind a login is a page, and it travels in every export from then on.
+  it("says what it stores next to the switch rather than in a tooltip", async () => {
+    openSettings();
+    await switchFor();
+
+    // One paragraph holding all three, not three phrases found anywhere on
+    // the page: "behind a login" is also in the backup warning above, and a
+    // test that passed on that would not be testing this warning at all.
+    const warning = screen.getByText(/body of the page/);
+    expect(warning.textContent).toMatch(/behind a login/);
+    expect(warning.textContent).toMatch(/every backup you export/);
+  });
+
+  it("offers nothing to forget when nothing has been stored", async () => {
+    openSettings();
+    await switchFor();
+
+    expect(screen.queryByRole("button", { name: /Forget the text already saved/ })).toBeNull();
+  });
+
+  it("counts what is stored and forgets it on a second click", async () => {
+    const resource = makeResource({ name: "Redis" });
+    await repository.putPortableResource({ ...resource, pageText: "Pipelining batches commands." });
+
+    openSettings([resource]);
+    const user = userEvent.setup();
+
+    expect(await screen.findByText(/1 page is carrying its text/)).toBeTruthy();
+
+    // Two clicks, because deleting part of the library is not something a
+    // single stray click should do — and the second one says it cannot be
+    // undone before it is taken.
+    await user.click(screen.getByRole("button", { name: /Forget the text already saved/ }));
+    expect(screen.getByText(/cannot be undone/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Forget it now/ }));
+
+    expect(await screen.findByText(/Forgot the text of 1 page/)).toBeTruthy();
+    expect(await repository.countPageText()).toBe(0);
+    // The records stay. Only the text goes.
+    expect(await repository.listResources()).toHaveLength(1);
+  });
+
+  it("keeps the text when the second click is cancelled", async () => {
+    const resource = makeResource({ name: "Redis" });
+    await repository.putPortableResource({ ...resource, pageText: "Pipelining batches commands." });
+
+    openSettings([resource]);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: /Forget the text already saved/ }));
+    await user.click(screen.getByRole("button", { name: /Cancel/ }));
+
+    expect(await repository.countPageText()).toBe(1);
   });
 });

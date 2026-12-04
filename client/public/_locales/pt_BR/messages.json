@@ -425,6 +425,12 @@
   "popupPageFilledThese": {
     "message": "A página preencheu estes campos — vale a pena olhar"
   },
+  "popupPageTextDrop": {
+    "message": "Não nesta"
+  },
+  "popupPageTextIncluded": {
+    "message": "Guardando $1 caracteres do texto desta página junto com o registro."
+  },
   "popupRecapture": {
     "message": "Capturar de novo"
   },
@@ -634,6 +640,45 @@
   },
   "settingsOpenFromToolbarDownloads": {
     "message": "Abra o Recall pelo ícone na barra de ferramentas para ligar isto."
+  },
+  "settingsPageTextForget": {
+    "message": "Esquecer o texto já guardado"
+  },
+  "settingsPageTextForgetConfirm": {
+    "message": "Esquecer agora"
+  },
+  "settingsPageTextForgetFailed": {
+    "message": "Não foi possível esquecer o texto guardado."
+  },
+  "settingsPageTextForgetHint": {
+    "message": "Não tem como desfazer. Os registros ficam; só o texto vai embora."
+  },
+  "settingsPageTextForgotMany": {
+    "message": "Texto de $1 páginas esquecido."
+  },
+  "settingsPageTextForgotOne": {
+    "message": "Texto de 1 página esquecido."
+  },
+  "settingsPageTextHint": {
+    "message": "A captura também guarda até 20 KB do que a página diz, para uma busca achar o parágrafo de que você se lembra, e não só o título."
+  },
+  "settingsPageTextLabel": {
+    "message": "Guardar o texto da página"
+  },
+  "settingsPageTextOff": {
+    "message": "As capturas vão parar de ler o texto das páginas."
+  },
+  "settingsPageTextOn": {
+    "message": "As capturas vão guardar o texto da página."
+  },
+  "settingsPageTextStoredMany": {
+    "message": "$1 páginas estão guardando o texto delas."
+  },
+  "settingsPageTextStoredOne": {
+    "message": "1 página está guardando o texto dela."
+  },
+  "settingsPageTextWarning": {
+    "message": "É o corpo da página, não um resumo dele: numa página atrás de um login, é a mensagem, o número ou o próprio documento. Fica sem criptografia no perfil do navegador e entra em todo backup que você exportar daí em diante. O Recall não mostra esse texto em lugar nenhum e nada mais o lê — nem os cartões, nem as sugestões de etiqueta —, mas a busca lê, que é justamente o motivo de guardá-lo."
   },
   "settingsPlanDuplicates": {
     "message": " $1 já estão na sua biblioteca."

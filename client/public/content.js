@@ -28,7 +28,11 @@
         return false;
 
       case "EXTRACT_PAGE_METADATA":
-        sendResponse(extractMetadata());
+        // The body comes only when the message asks for it. The setting that
+        // decides lives in chrome.storage and is read by the caller, which is
+        // what makes "off" mean the text is never read rather than read and
+        // thrown away.
+        sendResponse(extractMetadata({ includeText: request.includeText === true }));
         return false;
 
       case "START_AREA_SELECTION":
@@ -40,7 +44,7 @@
     }
   });
 
-  function extractMetadata() {
+  function extractMetadata({ includeText }) {
     return {
       title: (document.title || "").trim(),
       url: window.location.href,
@@ -50,7 +54,48 @@
       type: detectPageType(),
       concepts: extractConcepts(),
       tags: extractTags(),
+      pageText: includeText ? extractPageText() : "",
     };
+  }
+
+  /**
+   * How much of the page is worth keeping, and the number this file cannot
+   * import.
+   *
+   * It is `LIMITS.pageText` in lib/memory.ts, written out again because this is
+   * a classic script with no bundling step — the same reason `message` above
+   * exists. A unit test holds the two to the same figure, since a cap that
+   * disagreed with the one the store enforces would mean a capture whose text
+   * is silently cut on the way in.
+   */
+  const PAGE_TEXT_LIMIT = 20 * 1024;
+
+  /**
+   * The page as a person reads it.
+   *
+   * `innerText` rather than `textContent`: the layout engine leaves out what is
+   * hidden, and `<script>`, `<style>` and `<template>` with it — a list of
+   * selectors here would always be missing one, and the one it missed would be
+   * minified JavaScript stored as if it were prose. The cost is a reflow, paid
+   * once, at the moment of a capture the user asked for.
+   *
+   * `article` then `main` before `body`, which is the same precedence
+   * `extractSnippet` uses: on a page that marks neither, the navigation and the
+   * footer come along, and that is the honest outcome rather than a guess at
+   * which <div> is the content.
+   */
+  function extractPageText() {
+    const container = document.querySelector("article") || document.querySelector("main") || document.body;
+    const text = container?.innerText ?? "";
+    return (
+      text
+        // Runs of spaces and tabs collapse; newlines survive, because a paragraph
+        // break is the one piece of structure plain text keeps.
+        .replace(/[^\S\n]+/g, " ")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim()
+        .slice(0, PAGE_TEXT_LIMIT)
+    );
   }
 
   // Compared in JavaScript instead of being built into a selector.

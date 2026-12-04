@@ -32,6 +32,22 @@ export const AUTO_BACKUP = "autoBackup";
  */
 export const AUTO_BACKUP_DEFAULT = false;
 
+export const CAPTURE_PAGE_TEXT = "capturePageText";
+
+/**
+ * Off by default, and of the three switches in this file this is the one whose
+ * default is a decision about what Recall is allowed to know.
+ *
+ * With it on, a capture stores up to 20 KB of the page's own readable text so
+ * that a search can find the paragraph you remember rather than only the title.
+ * On a page behind a login that text is the message, the figure or the private
+ * document itself — the existing warning covers one paragraph of it, and this
+ * makes that several orders of magnitude larger — and it goes into every export
+ * from then on. Nobody should find that out afterwards, so it waits for a
+ * switch thrown next to the sentence that says it.
+ */
+export const CAPTURE_PAGE_TEXT_DEFAULT = false;
+
 const available = () => typeof chrome !== "undefined" && Boolean(chrome.storage?.local);
 
 /**
@@ -82,4 +98,20 @@ export function readAutoBackup(): Promise<boolean> {
  */
 export function writeAutoBackup(value: boolean): Promise<void> {
   return writeBoolean(AUTO_BACKUP, value);
+}
+
+/**
+ * Whether a capture may keep the page's readable text.
+ *
+ * Read before the page is asked for anything, by the one path that can ask: the
+ * content script extracts the body only when the message tells it to, so with
+ * this off the text is never read, let alone stored. A storage read that fails
+ * answers `false`, which is the only safe direction for this one.
+ */
+export function readCapturePageText(): Promise<boolean> {
+  return readBoolean(CAPTURE_PAGE_TEXT, CAPTURE_PAGE_TEXT_DEFAULT);
+}
+
+export function writeCapturePageText(value: boolean): Promise<void> {
+  return writeBoolean(CAPTURE_PAGE_TEXT, value);
 }

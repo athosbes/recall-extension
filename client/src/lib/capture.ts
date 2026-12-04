@@ -1,4 +1,4 @@
-import type { MemoryResource, ResourceType } from "@/types/memory";
+import type { PortableResource, ResourceType } from "@/types/memory";
 import { plural, t } from "@/lib/i18n";
 import { clampText, createId, LIMITS } from "@/lib/memory";
 import { domainOf, normalizeUrl } from "@/lib/url";
@@ -12,6 +12,14 @@ export interface PageMetadata {
   type: ResourceType;
   concepts: string[];
   tags: string[];
+  /**
+   * The page's readable text, or an empty string.
+   *
+   * Empty whenever it was not asked for, which is the normal case: the setting
+   * is off by default and the request carries the answer, so a page that was
+   * not asked is never read. See `readCapturePageText`.
+   */
+  pageText: string;
 }
 
 const RESTRICTED_SCHEMES = [
@@ -30,16 +38,26 @@ export const canInjectInto = (url: string | undefined): url is string =>
  * Asks the page for its metadata, injecting the content script first if it is
  * not already there. Returns undefined on pages the browser will not let us
  * touch — the caller falls back to what the tab itself reports.
+ *
+ * `includeText` is the page-text setting, passed down rather than read here:
+ * the content script cannot read `chrome.storage`, and whether the body is read
+ * at all is a decision that belongs to the capture path that knows whether a
+ * person is watching. Default false, so a caller that has not thought about it
+ * does not store a page's body by omission.
  */
-export async function readPageMetadata(tab: chrome.tabs.Tab): Promise<PageMetadata | undefined> {
+export async function readPageMetadata(
+  tab: chrome.tabs.Tab,
+  { includeText = false }: { includeText?: boolean } = {},
+): Promise<PageMetadata | undefined> {
   if (tab.id === undefined || !canInjectInto(tab.url)) return undefined;
+  const request = { type: "EXTRACT_PAGE_METADATA", includeText };
 
   try {
-    return (await chrome.tabs.sendMessage(tab.id, { type: "EXTRACT_PAGE_METADATA" })) as PageMetadata;
+    return (await chrome.tabs.sendMessage(tab.id, request)) as PageMetadata;
   } catch {
     try {
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["content.js"] });
-      return (await chrome.tabs.sendMessage(tab.id, { type: "EXTRACT_PAGE_METADATA" })) as PageMetadata;
+      return (await chrome.tabs.sendMessage(tab.id, request)) as PageMetadata;
     } catch {
       return undefined;
     }
@@ -60,7 +78,10 @@ export async function readPageMetadata(tab: chrome.tabs.Tab): Promise<PageMetada
  * path that forgets then errs towards treating page text as page text, which
  * is the direction that costs nothing.
  */
-export function buildResourceDraft(tab: chrome.tabs.Tab, metadata: PageMetadata | undefined): MemoryResource {
+export function buildResourceDraft(
+  tab: chrome.tabs.Tab,
+  metadata: PageMetadata | undefined,
+): PortableResource {
   const now = new Date().toISOString();
   const url = metadata?.url || tab.url || "";
   const domain = metadata?.domain || domainOf(url);
@@ -85,6 +106,10 @@ export function buildResourceDraft(tab: chrome.tabs.Tab, metadata: PageMetadata 
     collectionIds: [],
     notes: selection ? `Selected text: "${selection}"` : "",
     reviewed: false,
+    // Present only when the caller asked the page for it, and cut to the same
+    // ceiling the store enforces — the content script caps it too, so this is
+    // the second of two, not the only one.
+    pageText: metadata?.pageText ? clampText(metadata.pageText, LIMITS.pageText) : undefined,
     source: {
       title,
       url,

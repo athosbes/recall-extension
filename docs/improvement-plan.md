@@ -378,6 +378,54 @@ judgement a test cannot make either.
 
 ## H. The text of the page
 
+**Done.** Five things came out differently once it was built:
+
+- **It cannot be length-normalised, which is what the plan asked for.**
+  `TYPICAL_LENGTH` asks "is this field longer than a person would write?" and
+  divides a match down by the excess. A page body is fifty times longer than
+  that by definition, so the rule would have scored every honest match at a
+  fortieth of its weight — under the threshold, invisible, a field costing 20 KB
+  a record that could never surface anything. What takes its place is a sharper
+  rule in the same spirit: the query has to appear whole, or every one of its
+  terms has to, rather than earning partial credit for one word in twenty
+  thousand; and a query under four characters does not look at a body at all.
+- **The loader had to be inverted.** A vector is loaded _for_ the records that
+  already matched, so `EmbeddingLoader` takes ids. The body is read to find out
+  _which_ records match — that is the whole point of the field — so there are no
+  ids to ask with. `scanPageText` takes the scorer instead and walks the store
+  with a cursor, handing each body to it in place: no caller ever holds a page's
+  text, and the peak is one record's body rather than the library's. Measured
+  the way the table in A was: 2000 records all carrying 20 KB is 39 MB walked in
+  about 40 ms, none of it retained.
+- **The screenshot's rule could not be reused.** For an image, a save with none
+  showing means "remove the one that was there", because the form shows it. The
+  form does not show the body of the page, so the same rule would have meant
+  every rename quietly forgot the text. `putPortableResource` writes it when it
+  is there and leaves it alone when it is not — and because four places now pull
+  a portable record apart, and TypeScript does not object to a field left on the
+  row through a spread, there is one `splitPortable` rather than four
+  destructurings that have to agree.
+- **An opt-in that cannot be undone is not one.** The plan asked for a setting.
+  A setting governs the _next_ capture and says nothing about the hundred pages
+  already read, and deleting them from under a toggle would be its own surprise
+  — so the settings page counts what is stored and offers to forget it in a
+  second, deliberate click, and the capture form offers the same for one page at
+  the moment of saving.
+- **The context menu gets no page text.** It builds a record from `info` and the
+  tab's own title and never injects the content script. Injecting one there
+  would mean a right-click reading the body of a page you only wanted a link
+  from, which is the opposite of what this setting is for. Capturing through the
+  popup is what stores the text.
+
+**Not verified:** that the extract is good on real pages. `innerText` is the
+layout engine's answer and jsdom does not have one, so every test here feeds the
+scorer a string someone typed; how much navigation chrome comes along on a page
+that marks neither `<article>` nor `<main>`, and how much of the 20 KB a long
+article actually uses, are questions only a browser can answer. The e2e suite
+does not turn the setting on.
+
+What follows is the plan as it was written.
+
 **Needs A.**
 
 Search reads name, tags, notes, concepts, description and address — not the

@@ -313,7 +313,16 @@ function handleInputChanged(text: string, suggest: (suggestions: chrome.omnibox.
     }
 
     try {
-      const results = await searchMemory(await library(), query, (ids) => repository.getEmbeddings(ids));
+      const results = await searchMemory(
+        await library(),
+        query,
+        (ids) => repository.getEmbeddings(ids),
+        // The address bar fires per character and this walks every stored page
+        // body, which is why `searchMemory` refuses to look at one for a query
+        // shorter than four characters: the early keystrokes of every query
+        // cost a transaction, not a scan.
+        (score) => repository.scanPageText(score),
+      );
       suggest(omniboxSuggestions(results));
     } catch (error) {
       // The address bar is mid-keystroke; there is nowhere to show an error.

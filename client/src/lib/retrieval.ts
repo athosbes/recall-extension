@@ -51,6 +51,41 @@ const TYPICAL_LENGTH: Record<Field, number> = {
 const PAGE_FIELDS = new Set<Field>(["name", "description", "concepts", "tags"]);
 
 /**
+ * What a match in the page's own body is worth: half of a note, a fifth of the
+ * title.
+ *
+ * It is not in `WEIGHTS` because it is not a field of a resource — the text
+ * lives in a store of its own and is never loaded onto the row (see
+ * `lib/memory.ts`), so `fieldText` has nothing to return for it. The figure
+ * states the claim: the body is where the paragraph you remember might be, and
+ * also where a page keeps four hundred words you never read. A hit there is
+ * real and it is weak.
+ *
+ * It is also deliberately *not* length-normalised, which is where this departs
+ * from the plan. `TYPICAL_LENGTH` asks "is this field longer than a person
+ * would write?" and answers by dividing the match down. A page body is fifty
+ * times longer than that by definition, so the rule would score every honest
+ * match at a fortieth of its weight — under the threshold, invisible, a field
+ * that cost 20 KB a record and could never surface anything. What takes its
+ * place is `scorePageText` below: the query has to appear whole, or every one
+ * of its terms has to, rather than earning partial credit for one word in
+ * twenty thousand.
+ */
+const PAGE_TEXT_WEIGHT = 2;
+
+/**
+ * Shortest query that gets to look at a page body.
+ *
+ * In twenty thousand characters, "css" is in nearly every page that mentions a
+ * stylesheet and "a" is in all of them — a short query would match the whole
+ * store and rank it, which is noise rather than recall. Two or three letters
+ * are what the title, the tags and the cue are for; the body is for the phrase
+ * someone half-remembers. It also keeps the scan off the first keystrokes of
+ * every query, which is most of them.
+ */
+const MIN_PAGE_TEXT_QUERY = 4;
+
+/**
  * What a page-supplied field is worth on a record nobody has looked at.
  *
  * A one-click save and a context-menu save write the page's own title,
@@ -108,6 +143,36 @@ function scoreField(haystack: string, query: string, terms: string[], typical: n
 export type EmbeddingLoader = (ids: string[]) => Promise<Map<string, number[]>>;
 
 /**
+ * How the stored page bodies are consulted: by handing over a scorer, not by
+ * asking for text.
+ *
+ * Inverted compared with `EmbeddingLoader`, and it has to be. A vector is
+ * loaded for a record that already matched, so the ids come first. The body is
+ * read to find out *whether* a record matches, so there are no ids to ask with
+ * — the store walks itself and scores each body in place. Nothing here ever
+ * holds a page's text, and the store holds one at a time: see `scanPageText`.
+ */
+export type PageTextScanner = (score: (text: string) => number) => Promise<Map<string, number>>;
+
+/**
+ * What a page body is worth for this query, between 0 and 1.
+ *
+ * All or nothing, unlike `scoreField`: the whole query as a phrase is worth
+ * full marks, every term of it present anywhere is worth a weak match, and one
+ * term out of three is worth nothing. The partial credit `scoreField` gives is
+ * right for a title, where a word is a fair fraction of the text; in a page
+ * body it would mean that almost everything matches almost every query, and a
+ * result list where everything appears ranks nothing.
+ */
+function scorePageText(text: string, query: string, terms: string[]): number {
+  if (query.length < MIN_PAGE_TEXT_QUERY) return 0;
+  const lower = text.toLowerCase();
+  if (lower.includes(query)) return 1;
+  if (!terms.length) return 0;
+  return terms.every((term) => lower.includes(term)) ? 0.6 : 0;
+}
+
+/**
  * Ranks resources against a query. Lexical matching decides what matches; the
  * stored embedding only separates results that score alike, because the default
  * embedder is a hashed bag of words with no real semantics behind it.
@@ -119,11 +184,17 @@ export type EmbeddingLoader = (ids: string[]) => Promise<Map<string, number[]>>;
  * a 128-bucket hash of a bag of words that is a collision rather than a
  * discovery. Anything that matched a field is still ranked on the total, so a
  * weak match the vector lifts over the bar is still lifted over it.
+ *
+ * The page's own text, when it was stored, is consulted through `scanPageText`
+ * and can add a record the fields missed entirely — that is what it is for.
+ * Omit that argument and search reads the row and nothing else, which is what
+ * happens when the setting has never been turned on.
  */
 export async function searchMemory(
   resources: MemoryResource[],
   rawQuery: string,
   loadEmbeddings?: EmbeddingLoader,
+  scanPageText?: PageTextScanner,
 ): Promise<SearchResult[]> {
   const query = rawQuery.trim().toLowerCase();
   if (!query) return [];
@@ -154,10 +225,66 @@ export async function searchMemory(
     results.push({ resource, score: lexicalScore, lexicalScore, semanticScore: 0, matchedFields });
   }
 
-  const ranked = loadEmbeddings ? await scoreSemantically(results, query, loadEmbeddings) : results;
+  // Before the vectors, because this adds candidates and the vector score only
+  // separates candidates that are already there.
+  const matched = scanPageText
+    ? await addPageTextMatches(resources, results, query, terms, scanPageText)
+    : results;
+
+  const ranked = loadEmbeddings ? await scoreSemantically(matched, query, loadEmbeddings) : matched;
   return ranked
     .filter((result) => result.score >= 1)
     .sort((a, b) => b.score - a.score || a.resource.name.localeCompare(b.resource.name));
+}
+
+/**
+ * Adds what the stored page bodies matched — including records nothing else
+ * matched, which is the whole point of the field.
+ *
+ * It walks `resources` rather than the scan's own keys, so a page body left in
+ * the store by a record that is no longer in the library cannot put a result on
+ * screen. The ids are the same by construction today; relying on that rather
+ * than checking it is how a deleted record comes back as a search hit.
+ *
+ * The unreviewed discount applies here as it does to every other field the page
+ * wrote — and this is the field it was written for: a one-click save stores the
+ * body of a page nobody looked at.
+ */
+async function addPageTextMatches(
+  resources: MemoryResource[],
+  results: SearchResult[],
+  query: string,
+  terms: string[],
+  scan: PageTextScanner,
+): Promise<SearchResult[]> {
+  if (query.length < MIN_PAGE_TEXT_QUERY) return results;
+
+  const matches = await scan((text) => scorePageText(text, query, terms));
+  if (!matches.size) return results;
+
+  const byId = new Map(results.map((result) => [result.resource.id, result]));
+  const merged = [...results];
+
+  for (const resource of resources) {
+    const raw = matches.get(resource.id);
+    if (!raw) continue;
+
+    const trust = resource.reviewed === false ? UNREVIEWED_WEIGHT : 1;
+    const score = raw * PAGE_TEXT_WEIGHT * trust;
+    const found = byId.get(resource.id);
+
+    // Mutated rather than rebuilt: these objects were made a few lines above in
+    // `searchMemory` and nothing outside this call has seen them yet.
+    if (found) {
+      found.lexicalScore += score;
+      found.score += score;
+      found.matchedFields.push("pageText");
+    } else {
+      merged.push({ resource, score, lexicalScore: score, semanticScore: 0, matchedFields: ["pageText"] });
+    }
+  }
+
+  return merged;
 }
 
 /** Adds the tie-breaking vector score to results that already matched. */

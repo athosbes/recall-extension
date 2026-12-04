@@ -30,10 +30,14 @@ const DATABASE_NAME = "recall-memory";
 // 6 — move screenshots and embeddings off the resource row into stores of
 //     their own. Every row has to be read to be rewritten without them, and
 //     the images have to be decoded out of base64 into bytes on the way.
-const DATABASE_VERSION = 6;
+// 7 — a `page_text` store. Nothing has to be read again: the field is new and
+//     no row has ever carried it. The version still moves, because a store has
+//     to exist before anything can write to it and `createObjectStore` is only
+//     legal inside an upgrade.
+const DATABASE_VERSION = 7;
 
 type StoreName =
-  "resources" | "collections" | "relationships" | "view_history" | "screenshots" | "embeddings";
+  "resources" | "collections" | "relationships" | "view_history" | "screenshots" | "embeddings" | "page_text";
 
 /** A stored vector, in the store that exists so nothing reads it by accident. */
 interface StoredEmbedding {
@@ -41,11 +45,18 @@ interface StoredEmbedding {
   vector: number[];
 }
 
-/** The three stores one resource occupies, for the code that writes all of them. */
+/** A stored page body. Read by a search and by a backup, and by nothing else. */
+interface StoredPageText {
+  id: string;
+  text: string;
+}
+
+/** The four stores one resource occupies, for the code that writes all of them. */
 interface ResourceStores {
   resources: IDBObjectStore;
   screenshots: IDBObjectStore;
   embeddings: IDBObjectStore;
+  pageText: IDBObjectStore;
 }
 
 /**
@@ -75,6 +86,13 @@ export interface MemoryRepository {
   /** The vectors for the resources a search is about to rank, and no others. */
   getEmbeddings(ids: string[]): Promise<Map<string, number[]>>;
 
+  /** Scores every stored page body without handing any of it back. */
+  scanPageText(score: (text: string) => number): Promise<Map<string, number>>;
+  /** How many records carry the page's text, for the setting that offers to forget it. */
+  countPageText(): Promise<number>;
+  /** Forgets every stored page body, and says how many there were. */
+  clearPageText(): Promise<number>;
+
   listCollections(): Promise<Collection[]>;
   putCollection(collection: Collection): Promise<void>;
   deleteCollection(id: string): Promise<void>;
@@ -98,6 +116,7 @@ export interface MemoryRepository {
  * gone for good and, once the screenshot moved out of the row, the image too.
  */
 export interface DeletedResource {
+  /** Whole: the row, the image, the vector and the page's text. */
   resource: PortableResource;
   relationships: MemoryRelationship[];
 }
@@ -187,6 +206,21 @@ function createEmbeddingStore(database: IDBDatabase) {
   return database.createObjectStore("embeddings", { keyPath: "id" });
 }
 
+/**
+ * The third of them, for the same reason and with one difference.
+ *
+ * A screenshot and a vector are read by key: a card draws one image, a search
+ * scores the candidates it already matched. The page body is the opposite — it
+ * is read to find out *which* records match at all, so `scanPageText` walks the
+ * whole store with a cursor. That is precisely why it cannot live on the row:
+ * the walk holds one record's text at a time and returns numbers, where
+ * `getAll()` on the resources store would hand every body to every caller that
+ * only wanted a list of titles.
+ */
+function createPageTextStore(database: IDBDatabase) {
+  return database.createObjectStore("page_text", { keyPath: "id" });
+}
+
 // --- validation -------------------------------------------------------------
 
 const RESOURCE_TYPES = new Set<string>(["page", "document", "tool", "script", "note", "documentation"]);
@@ -225,6 +259,16 @@ export const LIMITS = {
   entries: 64,
   /** Roughly a 3 MB PNG once base64 is accounted for. */
   screenshot: 4 * 1024 * 1024,
+  /**
+   * The page's readable text: generous for prose, nothing beside a screenshot.
+   *
+   * 20 KB is three or four thousand words — longer than almost anything anyone
+   * reads in one sitting, and a fiftieth of what one capture's image may cost.
+   * Unlike the fields in `migrateResource` this cap binds our own rows too: see
+   * `asPageText`. The content script carries the same figure, because it cannot
+   * import this one.
+   */
+  pageText: 20 * 1024,
   /** Rows in a single import. A real library is three orders of magnitude below. */
   rows: 50_000,
 } as const;
@@ -331,6 +375,21 @@ function asEmbedding(value: unknown): number[] | undefined {
   if (!Array.isArray(value) || value.length > MAX_EMBEDDING_LENGTH) return undefined;
   const ok = value.every((entry) => typeof entry === "number" && Number.isFinite(entry));
   return ok ? (value as number[]) : undefined;
+}
+
+/**
+ * The page's text, cut to the ceiling whatever it arrived in.
+ *
+ * The one field that is capped on the way out of our own database as well as on
+ * the way in from a file, and the reason is the same one that lets a screenshot
+ * be dropped on sight: nobody typed this. It is the page's own words, re-read
+ * by capturing the page again, so shortening it is not the data loss a
+ * migration must never be — while a 50 MB "page body" in a crafted backup is
+ * exactly the shape of problem the ceilings exist for.
+ */
+function asPageText(value: unknown): string | undefined {
+  const raw = asOptionalString(value);
+  return raw ? clampText(raw, LIMITS.pageText) : undefined;
 }
 
 /** A base64 image we could have produced, or nothing. See `safeImageDataUrl`. */
@@ -445,12 +504,12 @@ export function migrateResource(
 }
 
 /**
- * A record with its two large fields, validated the same way the row is.
+ * A record with its large fields, validated the same way the row is.
  *
  * This is the shape that arrives in a backup file and the shape that version 5
  * and earlier stored on the row itself, which is why the upgrade reads records
- * through here: it is the one function that still looks for `screenshot` and
- * `embedding` on an incoming object.
+ * through here: it is the one function that still looks for `screenshot`,
+ * `embedding` and `pageText` on an incoming object.
  */
 export function migratePortableResource(
   raw: unknown,
@@ -464,7 +523,30 @@ export function migratePortableResource(
     ...resource,
     screenshot: asScreenshot(row.screenshot),
     embedding: asEmbedding(row.embedding),
+    pageText: asPageText(row.pageText),
   };
+}
+
+/**
+ * Pulls a portable record apart into the row and the three stores beside it.
+ *
+ * One function because there are four places that do this — the upgrade, the
+ * capture form's write, the undo of a delete and a restore from a file — and
+ * each of them used to destructure the fields by name. TypeScript does not
+ * object to an extra property on an object literal assigned to `MemoryResource`
+ * through a spread, so a field forgotten in one of those four would be written
+ * onto the row and loaded by every `listResources()` call, which is the whole
+ * weight this split exists to remove. Adding a large field now means changing
+ * this signature, and the compiler finds the rest.
+ */
+function splitPortable(portable: PortableResource): {
+  resource: MemoryResource;
+  screenshot?: string;
+  embedding?: number[];
+  pageText?: string;
+} {
+  const { screenshot, embedding, pageText, ...resource } = portable;
+  return { resource, screenshot, embedding, pageText };
 }
 
 /**
@@ -588,12 +670,15 @@ function writeResourceRecord(stores: ResourceStores, raw: unknown): boolean {
   const portable = migratePortableResource(raw, { stored: true });
   if (!portable) return false;
 
-  const { screenshot, embedding, ...resource } = portable;
+  const { resource, screenshot, embedding, pageText } = splitPortable(portable);
   stores.resources.put(resource);
 
   const image = screenshot ? dataUrlToImage(screenshot) : undefined;
   if (image) stores.screenshots.put({ id: resource.id, ...image });
   if (embedding?.length) stores.embeddings.put({ id: resource.id, vector: embedding });
+  // No version ever wrote this on the row, so in practice there is nothing to
+  // move. It is here so that the split is stated once rather than per store.
+  if (pageText) stores.pageText.put({ id: resource.id, text: pageText } satisfies StoredPageText);
 
   return true;
 }
@@ -617,6 +702,7 @@ function revalidateResources(database: IDBDatabase, transaction: IDBTransaction)
     resources: store,
     screenshots: transaction.objectStore("screenshots"),
     embeddings: transaction.objectStore("embeddings"),
+    pageText: transaction.objectStore("page_text"),
   };
 
   const request = store.getAll();
@@ -673,6 +759,7 @@ export class IndexedDbRepository implements MemoryRepository {
           // First, because everything below writes into them.
           if (!database.objectStoreNames.contains("screenshots")) createScreenshotStore(database);
           if (!database.objectStoreNames.contains("embeddings")) createEmbeddingStore(database);
+          if (!database.objectStoreNames.contains("page_text")) createPageTextStore(database);
 
           rebuildStore(database, transaction, "resources", createResourceStore, (row, store) => {
             writeResourceRecord(
@@ -680,6 +767,7 @@ export class IndexedDbRepository implements MemoryRepository {
                 resources: store,
                 screenshots: transaction.objectStore("screenshots"),
                 embeddings: transaction.objectStore("embeddings"),
+                pageText: transaction.objectStore("page_text"),
               },
               row,
             );
@@ -781,15 +869,24 @@ export class IndexedDbRepository implements MemoryRepository {
    * not be able to delete one by saving a change of name.
    */
   async putPortableResource(resource: PortableResource): Promise<MemoryResource> {
-    // `embedding` is destructured away rather than passed through: the vector is
-    // derived and `writeResource` owns it, so one riding along on the row would
-    // put back exactly the weight this split took off.
-    const { screenshot, embedding: _embedding, ...row } = resource;
+    // The vector is dropped rather than passed through: it is derived and
+    // `writeResource` owns it, so one riding along on the row would put back
+    // exactly the weight this split took off.
+    const { resource: row, screenshot, pageText } = splitPortable(resource);
     const stored = await this.writeResource(row);
 
     const image = screenshot ? dataUrlToImage(screenshot) : undefined;
     if (image) await this.put("screenshots", { id: stored.id, ...image });
     else await this.remove("screenshots", stored.id);
+
+    // And the page's text does *not* follow that rule, which is the one
+    // asymmetry in this method. The form shows the screenshot, so a form with
+    // no image showing is an instruction to remove the one that was there; it
+    // does not show the body of the page, so an absent `pageText` carries no
+    // instruction at all. Treating it like the image would mean every edit of a
+    // record's name quietly forgot the text — and the setting in Settings is
+    // where forgetting it is offered on purpose.
+    if (pageText) await this.put("page_text", { id: stored.id, text: pageText } satisfies StoredPageText);
 
     notifyMemoryChanged();
     return stored;
@@ -902,12 +999,16 @@ export class IndexedDbRepository implements MemoryRepository {
 
     const database = await this.database();
     const transaction = database.transaction(
-      ["resources", "relationships", "screenshots", "embeddings"],
+      ["resources", "relationships", "screenshots", "embeddings", "page_text"],
       "readwrite",
     );
     transaction.objectStore("resources").delete(id);
     transaction.objectStore("screenshots").delete(id);
     transaction.objectStore("embeddings").delete(id);
+    // Deleting a record deletes the page's text with it. A row keyed by an id
+    // nothing points at is not merely waste: it is a page's body that no view
+    // can show you and no delete can reach.
+    transaction.objectStore("page_text").delete(id);
 
     const all = (await requestToPromise(
       transaction.objectStore("relationships").getAll(),
@@ -922,11 +1023,11 @@ export class IndexedDbRepository implements MemoryRepository {
 
   /** Puts back everything `deleteResource` took, links and image included. */
   async restoreResource({ resource, relationships }: DeletedResource): Promise<void> {
-    const { screenshot, embedding, ...row } = resource;
+    const { resource: row, screenshot, embedding, pageText } = splitPortable(resource);
 
     const database = await this.database();
     const transaction = database.transaction(
-      ["resources", "relationships", "screenshots", "embeddings"],
+      ["resources", "relationships", "screenshots", "embeddings", "page_text"],
       "readwrite",
     );
     transaction.objectStore("resources").put(row);
@@ -935,6 +1036,9 @@ export class IndexedDbRepository implements MemoryRepository {
     if (image) transaction.objectStore("screenshots").put({ id: row.id, ...image });
     if (embedding?.length) {
       transaction.objectStore("embeddings").put({ id: row.id, vector: embedding } satisfies StoredEmbedding);
+    }
+    if (pageText) {
+      transaction.objectStore("page_text").put({ id: row.id, text: pageText } satisfies StoredPageText);
     }
     for (const relationship of relationships) {
       transaction.objectStore("relationships").put(relationship);
@@ -949,15 +1053,17 @@ export class IndexedDbRepository implements MemoryRepository {
     const resource = await this.getResource(id);
     if (!resource) return undefined;
 
-    const [image, embedding] = await Promise.all([
+    const [image, embedding, pageText] = await Promise.all([
       this.getScreenshot(id),
       this.get<StoredEmbedding>("embeddings", id),
+      this.get<StoredPageText>("page_text", id),
     ]);
 
     return {
       ...resource,
       screenshot: image ? imageToDataUrl(image) : undefined,
       embedding: asEmbedding(embedding?.vector),
+      pageText: asPageText(pageText?.text),
     };
   }
 
@@ -1008,6 +1114,77 @@ export class IndexedDbRepository implements MemoryRepository {
       if (row && vector) found.set(row.id, vector);
     }
     return found;
+  }
+
+  // --- the page's own text --------------------------------------------------
+
+  /**
+   * Walks every stored page body and keeps only what the scorer says.
+   *
+   * The shape is unusual on purpose. A search cannot ask for "the text of the
+   * records that matched", because the body is where the match it has not found
+   * yet would be — the point of the field is to find a page by a paragraph none
+   * of its labels mention. So the ranking rule comes in as a function, each
+   * body is handed to it inside the cursor's own callback, and what comes back
+   * is a number per id. No caller ever holds a page's text, and this holds one
+   * record's at a time: the peak is one body, not the library.
+   *
+   * A score of zero is not recorded, so a query that matches nothing allocates
+   * nothing.
+   */
+  async scanPageText(score: (text: string) => number): Promise<Map<string, number>> {
+    const matches = new Map<string, number>();
+    const database = await this.database();
+    const transaction = database.transaction("page_text", "readonly");
+    const request = transaction.objectStore("page_text").openCursor();
+
+    await new Promise<void>((resolve, reject) => {
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) {
+          resolve();
+          return;
+        }
+        const row = cursor.value as StoredPageText | undefined;
+        if (row && typeof row.id === "string" && typeof row.text === "string") {
+          const value = score(row.text);
+          if (value > 0) matches.set(row.id, value);
+        }
+        cursor.continue();
+      };
+      request.onerror = () => reject(request.error ?? new Error("Unable to read the stored page text"));
+    });
+
+    return matches;
+  }
+
+  /** A key count: it reads no text, so the settings page can show it on load. */
+  async countPageText(): Promise<number> {
+    const database = await this.database();
+    const transaction = database.transaction("page_text", "readonly");
+    return requestToPromise(transaction.objectStore("page_text").count());
+  }
+
+  /**
+   * Empties the store, and says how much was in it.
+   *
+   * The companion to the switch: an opt-in that cannot be undone is not one.
+   * Turning the setting off stops the next capture from reading a page, and
+   * this is what deals with the pages already read — a separate, deliberate act
+   * rather than a side effect of a toggle, because a switch that silently
+   * deleted part of the library would be its own surprise.
+   *
+   * No `notifyMemoryChanged()`: nothing on screen renders this text, so there
+   * is no view to re-read, and the one place that shows the count is the caller.
+   */
+  async clearPageText(): Promise<number> {
+    const database = await this.database();
+    const transaction = database.transaction("page_text", "readwrite");
+    const store = transaction.objectStore("page_text");
+    const removed = await requestToPromise(store.count());
+    store.clear();
+    await transactionDone(transaction);
+    return removed;
   }
 
   // --- collections ----------------------------------------------------------
@@ -1085,18 +1262,20 @@ export class IndexedDbRepository implements MemoryRepository {
   // --- backup ---------------------------------------------------------------
 
   async exportSnapshot(): Promise<MemorySnapshot> {
-    const [resources, collections, relationships, viewHistory, screenshots, embeddings] = await Promise.all([
-      this.listResources(),
-      this.listCollections(),
-      this.listRelationships(),
-      this.listViewHistory(),
-      // The one read that loads every image on purpose: a backup file has to
-      // contain them. Exporting is an explicit act with a visible cost, which
-      // is where the weight of these fields belongs — rather than on the
-      // popup, which paid it on every open before they moved out of the row.
-      this.getAll<unknown>("screenshots"),
-      this.getAll<StoredEmbedding>("embeddings"),
-    ]);
+    const [resources, collections, relationships, viewHistory, screenshots, embeddings, pageTexts] =
+      await Promise.all([
+        this.listResources(),
+        this.listCollections(),
+        this.listRelationships(),
+        this.listViewHistory(),
+        // The one read that loads every image on purpose: a backup file has to
+        // contain them. Exporting is an explicit act with a visible cost, which
+        // is where the weight of these fields belongs — rather than on the
+        // popup, which paid it on every open before they moved out of the row.
+        this.getAll<unknown>("screenshots"),
+        this.getAll<StoredEmbedding>("embeddings"),
+        this.getAll<StoredPageText>("page_text"),
+      ]);
 
     const images = new Map<string, StoredImage>();
     for (const row of screenshots) {
@@ -1105,18 +1284,28 @@ export class IndexedDbRepository implements MemoryRepository {
       if (image && typeof id === "string") images.set(id, image);
     }
     const vectors = new Map(embeddings.map((row) => [row.id, row.vector]));
+    const texts = new Map(pageTexts.map((row) => [row.id, row.text]));
 
     return {
       format: "recall.backup",
       version: 2,
       exportedAt: new Date().toISOString(),
       // Inline, exactly as every earlier version of this file carried them.
+      //
+      // Still version 2 with a field more on each resource, for the reason
+      // version 2 survived the last split: a reader takes the fields it knows
+      // by name, so an older copy of Recall reads this file and ignores the
+      // text, while bumping the number would make it refuse the file outright.
+      // The field is in the file because a backup that quietly left part of the
+      // library behind would be the worse surprise — and the setting says so
+      // before anything is stored.
       resources: resources.map((resource) => {
         const image = images.get(resource.id);
         return {
           ...resource,
           screenshot: image ? imageToDataUrl(image) : undefined,
           embedding: vectors.get(resource.id),
+          pageText: texts.get(resource.id),
         };
       }),
       collections,
@@ -1173,11 +1362,11 @@ export class IndexedDbRepository implements MemoryRepository {
 
     const database = await this.database();
     const transaction = database.transaction(
-      ["resources", "collections", "relationships", "view_history", "screenshots", "embeddings"],
+      ["resources", "collections", "relationships", "view_history", "screenshots", "embeddings", "page_text"],
       "readwrite",
     );
     for (const row of toWrite) {
-      const { screenshot, embedding, ...resource } = row;
+      const { resource, screenshot, embedding, pageText } = splitPortable(row);
       transaction.objectStore("resources").put(resource);
 
       // A merge takes the file's version of every descriptive field, and the
@@ -1192,6 +1381,17 @@ export class IndexedDbRepository implements MemoryRepository {
         transaction
           .objectStore("embeddings")
           .put({ id: resource.id, vector: embedding } satisfies StoredEmbedding);
+      }
+
+      // Written when the file has it, left alone when it does not — the same
+      // rule `putPortableResource` follows, and for a sharper reason here. A
+      // backup exported with the setting off carries no page text at all, so
+      // deleting on absence would mean restoring a copy of your own library
+      // forgot the text of every page in it.
+      if (pageText) {
+        transaction
+          .objectStore("page_text")
+          .put({ id: resource.id, text: pageText } satisfies StoredPageText);
       }
     }
     for (const row of parsed.collections) transaction.objectStore("collections").put(row);

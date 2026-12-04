@@ -281,3 +281,142 @@ describe("the cue field in search", () => {
     expect(await searchMemory([old], "anything else")).toEqual([]);
   });
 });
+
+// The text of the page, which is the field this increment exists for: the
+// paragraph someone remembers is rarely in the title, the tags or the notes.
+//
+// It reaches the ranking through a scanner rather than a field, because the
+// body is read to find out *whether* a record matches — so there are no ids to
+// ask with, and `scanPageText` walks the store scoring each body in place. The
+// double below is that walk over a plain map.
+describe("the text of the page in search", () => {
+  const BODIES = new Map<string, string>();
+
+  /** The repository's scanner over a map, so these tests need no database. */
+  const scanner = (bodies: Map<string, string>) => async (score: (text: string) => number) => {
+    const matches = new Map<string, number>();
+    for (const [id, text] of bodies) {
+      const value = score(text);
+      if (value > 0) matches.set(id, value);
+    }
+    return matches;
+  };
+
+  const PIPELINING =
+    "Pipelining batches commands so that the round trip to the server is paid once rather than once per command.";
+
+  it("finds a page by a paragraph none of its fields mention", async () => {
+    const resource = await makeResource({ id: "res_redis", name: "Redis docs" });
+    BODIES.set("res_redis", PIPELINING);
+
+    // Nothing in the row says "batches commands": without the body this query
+    // returns nothing at all, which is the whole claim of the feature.
+    expect(await searchMemory([resource], "batches commands")).toEqual([]);
+
+    const results = await searchMemory([resource], "batches commands", undefined, scanner(BODIES));
+    expect(results).toHaveLength(1);
+    expect(results[0].matchedFields).toEqual(["pageText"]);
+  });
+
+  it("ranks a body match below a title match", async () => {
+    const titled = await makeResource({ id: "titled", name: "Pipelining in Redis" });
+    const bodied = await makeResource({ id: "bodied", name: "Some other page" });
+
+    const results = await searchMemory(
+      [bodied, titled],
+      "pipelining",
+      undefined,
+      scanner(new Map([["bodied", PIPELINING]])),
+    );
+
+    expect(results.map((result) => result.resource.id)).toEqual(["titled", "bodied"]);
+  });
+
+  it("adds to a record the fields already matched", async () => {
+    const resource = await makeResource({ id: "both", name: "Pipelining in Redis" });
+
+    const [withoutBody] = await searchMemory([resource], "pipelining");
+    const [withBody] = await searchMemory(
+      [resource],
+      "pipelining",
+      undefined,
+      scanner(new Map([["both", PIPELINING]])),
+    );
+
+    expect(withBody.score).toBeGreaterThan(withoutBody.score);
+    expect(withBody.matchedFields).toEqual(["name", "pageText"]);
+  });
+
+  // Partial credit is right for a title, where one word is a fair fraction of
+  // the text. In twenty thousand characters it would mean almost everything
+  // matches almost every query, and a list where everything appears ranks
+  // nothing.
+  it("wants the whole query, or every term of it, and not one word in twenty thousand", async () => {
+    const resource = await makeResource({ id: "res_body", name: "Nothing in the title" });
+    const bodies = new Map([["res_body", PIPELINING]]);
+
+    // "commands" is in there; "sharding" is not.
+    expect(await searchMemory([resource], "commands sharding", undefined, scanner(bodies))).toEqual([]);
+    // Both terms are, in different sentences: a weak match rather than none.
+    const results = await searchMemory([resource], "commands server", undefined, scanner(bodies));
+    expect(results).toHaveLength(1);
+  });
+
+  // In a page body "css" is in every page that mentions a stylesheet, so a
+  // short query would match the store and rank it. It also keeps the walk off
+  // the early keystrokes of every query, which is most of them.
+  it("does not look at a body for a query of three characters", async () => {
+    const resource = await makeResource({ id: "res_body", name: "Nothing in the title" });
+    const bodies = new Map([["res_body", "A note about CSS and the cascade."]]);
+
+    let walked = false;
+    const watched = async (score: (text: string) => number) => {
+      walked = true;
+      return scanner(bodies)(score);
+    };
+
+    expect(await searchMemory([resource], "css", undefined, watched)).toEqual([]);
+    expect(walked).toBe(false);
+  });
+
+  // The field the unreviewed discount was written for: a one-click save stores
+  // the body of a page nobody looked at.
+  it("counts for less on a record nobody has seen", async () => {
+    const reviewed = await makeResource({ id: "seen", name: "A page", reviewed: true });
+    const unreviewed = await makeResource({ id: "unseen", name: "A page", reviewed: false });
+
+    const [seen] = await searchMemory(
+      [reviewed],
+      "batches commands",
+      undefined,
+      scanner(new Map([["seen", PIPELINING]])),
+    );
+    const unseen = await searchMemory(
+      [unreviewed],
+      "batches commands",
+      undefined,
+      scanner(new Map([["unseen", PIPELINING]])),
+    );
+
+    expect(seen.score).toBeGreaterThan(0);
+    // 0.4 of a weight of 2 is below the threshold every result has to clear,
+    // so a page nobody looked at does not surface on its body alone.
+    expect(unseen).toEqual([]);
+  });
+
+  // The ids are the same by construction today — a delete removes both. Relying
+  // on that rather than checking it is how a deleted record comes back as a
+  // search hit.
+  it("cannot put a record on screen that is no longer in the library", async () => {
+    const resource = await makeResource({ id: "present", name: "Still here" });
+
+    const results = await searchMemory(
+      [resource],
+      "batches commands",
+      undefined,
+      scanner(new Map([["deleted_long_ago", PIPELINING]])),
+    );
+
+    expect(results).toEqual([]);
+  });
+});

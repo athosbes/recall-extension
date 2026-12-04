@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
-import { IndexedDbRepository, createId, migrateResource, parseSnapshot, sortResources } from "./memory";
+import {
+  IndexedDbRepository,
+  LIMITS,
+  createId,
+  migrateResource,
+  parseSnapshot,
+  sortResources,
+} from "./memory";
 import { buildCorpus } from "./relatedness";
 import { onMemoryChanged } from "./events";
 import { embedText, embeddingInputOf, embeddingKeyOf } from "./ai";
@@ -342,6 +349,165 @@ describe("a screenshot belongs to its record without riding on it", () => {
     expect((await restored.getEmbeddings([resource.id])).get(resource.id)).toEqual(
       snapshot.resources[0].embedding,
     );
+  });
+});
+
+describe("the page's own text, beside the record and never on it", () => {
+  const BODY = "Redis pipelining batches commands so the round trip is paid once.";
+
+  it("is written by the form that captured it and kept off the row", async () => {
+    const repository = new IndexedDbRepository();
+    const resource = makeResource();
+    await repository.putPortableResource({ ...resource, pageText: BODY });
+
+    const [row] = await repository.listResources();
+    // The point of the store. A body on the row would be read by every
+    // `listResources()` call in the extension, which is what A moved away from.
+    expect("pageText" in row).toBe(false);
+    expect(await repository.countPageText()).toBe(1);
+  });
+
+  // The one asymmetry with the screenshot, and the reason it exists: the
+  // capture form shows the image back to you, so saving with no image showing
+  // means "remove it". Nothing shows the page's body, so an absent field is
+  // not an instruction — otherwise every rename would forget the text.
+  it("stays when a save does not mention it", async () => {
+    const repository = new IndexedDbRepository();
+    const resource = makeResource();
+    await repository.putPortableResource({ ...resource, pageText: BODY });
+
+    await repository.putResource({ ...resource, name: "Renamed" });
+    await repository.putPortableResource({ ...resource, name: "Renamed again" });
+
+    expect(await repository.countPageText()).toBe(1);
+  });
+
+  it("goes with the record, and comes back with the undo", async () => {
+    const repository = new IndexedDbRepository();
+    const resource = makeResource();
+    await repository.putPortableResource({ ...resource, pageText: BODY });
+
+    const deleted = await repository.deleteResource(resource.id);
+    // A row keyed by an id nothing points at is not waste, it is a page body
+    // no view can show you and no delete can reach.
+    expect(await repository.countPageText()).toBe(0);
+    expect(deleted?.resource.pageText).toBe(BODY);
+
+    await repository.restoreResource(deleted!);
+    expect(await repository.countPageText()).toBe(1);
+  });
+
+  it("travels in a backup, in a file that is still version 2", async () => {
+    const repository = new IndexedDbRepository();
+    const resource = makeResource();
+    await repository.putPortableResource({ ...resource, pageText: BODY });
+
+    const snapshot = await repository.exportSnapshot();
+    // A field more on each resource, and the same version: a reader takes the
+    // fields it knows by name, so an older copy of Recall still reads this
+    // file. Bumping the number would make it refuse the file outright.
+    expect(snapshot.version).toBe(2);
+    expect(snapshot.resources[0].pageText).toBe(BODY);
+
+    globalThis.indexedDB = new IDBFactory();
+    const restored = new IndexedDbRepository();
+    await restored.importSnapshot(snapshot);
+
+    const [row] = await restored.listResources();
+    expect("pageText" in row).toBe(false);
+    expect(await restored.countPageText()).toBe(1);
+  });
+
+  // A backup exported with the setting off carries no page text at all, so
+  // deleting on absence would mean restoring your own library forgot the text
+  // of every page in it.
+  it("is left alone by a restore that carries none", async () => {
+    const repository = new IndexedDbRepository();
+    const resource = makeResource();
+    await repository.putPortableResource({ ...resource, pageText: BODY });
+
+    const snapshot = await repository.exportSnapshot();
+
+    // The merge keeps whichever copy is newer and a write stamps `updatedAt`
+    // from the clock, so the file has to be a tick later than the write it is
+    // being merged over — otherwise this would assert nothing.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await repository.importSnapshot({
+      ...snapshot,
+      resources: [
+        {
+          ...snapshot.resources[0],
+          pageText: undefined,
+          name: "From a file",
+          updatedAt: new Date().toISOString(),
+        },
+      ],
+    });
+
+    expect((await repository.listResources())[0].name).toBe("From a file");
+    expect(await repository.countPageText()).toBe(1);
+  });
+
+  it("is cut to the ceiling whatever it arrives in", async () => {
+    const repository = new IndexedDbRepository();
+    const resource = makeResource();
+    // Both directions: a file that was built to be enormous, and our own row.
+    // Unlike the fields a person typed, this one can always be re-read by
+    // capturing the page again, so cutting it is not the data loss a migration
+    // must never be.
+    await repository.putPortableResource({ ...resource, pageText: "p".repeat(LIMITS.pageText + 50_000) });
+
+    const deleted = await repository.deleteResource(resource.id);
+    expect(deleted?.resource.pageText).toHaveLength(LIMITS.pageText);
+  });
+
+  /**
+   * 20 KB of prose through a 128-bucket hash of a bag of words is noise in
+   * every bucket, so the body is deliberately not part of what the vector is
+   * derived from. `embeddingInputOf` takes a `Pick` of named fields, which is
+   * what makes that hard to undo by accident; this is what makes it visible.
+   */
+  it("does not reach the embedder", async () => {
+    const repository = new IndexedDbRepository();
+    const resource = makeResource();
+    await repository.putPortableResource({ ...resource, pageText: BODY });
+
+    const [row] = await repository.listResources();
+    expect(row.embeddingInputHash).toBe(embeddingKeyOf(embeddingInputOf(resource)));
+  });
+
+  it("is scored one body at a time and answers with numbers", async () => {
+    const repository = new IndexedDbRepository();
+    const hit = makeResource({ name: "Redis", url: "https://redis.io/pipelining" });
+    const miss = makeResource({ name: "Postgres", url: "https://postgresql.org/indexes" });
+    await repository.putPortableResource({ ...hit, pageText: BODY });
+    await repository.putPortableResource({ ...miss, pageText: "Partial indexes narrow what is written." });
+
+    const seen: number[] = [];
+    const matches = await repository.scanPageText((text) => {
+      seen.push(text.length);
+      return text.includes("pipelining") ? 1 : 0;
+    });
+
+    // Every body was offered to the scorer, and only a score above zero was
+    // kept: a search has to look at all of them, because the body is where the
+    // match none of the labels mention would be.
+    expect(seen).toHaveLength(2);
+    expect([...matches.entries()]).toEqual([[hit.id, 1]]);
+  });
+
+  // The companion to the switch: an opt-in that cannot be undone is not one.
+  it("can be counted and forgotten without touching the records", async () => {
+    const repository = new IndexedDbRepository();
+    const first = makeResource({ name: "One" });
+    const second = makeResource({ name: "Two", url: "https://example.com/two" });
+    await repository.putPortableResource({ ...first, pageText: BODY });
+    await repository.putPortableResource({ ...second, pageText: BODY });
+
+    expect(await repository.countPageText()).toBe(2);
+    expect(await repository.clearPageText()).toBe(2);
+    expect(await repository.countPageText()).toBe(0);
+    expect(await repository.listResources()).toHaveLength(2);
   });
 });
 

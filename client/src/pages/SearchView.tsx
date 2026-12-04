@@ -44,7 +44,15 @@ export function SearchView({
     const timer = setTimeout(() => {
       // The loader is what keeps a keystroke off every vector in the library:
       // only the records that matched on words get one read for them.
-      void searchMemory(resources, query, (ids) => repository.getEmbeddings(ids)).then((next) => {
+      void searchMemory(
+        resources,
+        query,
+        (ids) => repository.getEmbeddings(ids),
+        // And the scanner is what lets a query reach the text of the pages
+        // themselves, where the setting has stored any. With it off the store
+        // is empty and the walk costs a transaction and nothing else.
+        (score) => repository.scanPageText(score),
+      ).then((next) => {
         if (!cancelled) setResults(next);
       });
     }, 150);

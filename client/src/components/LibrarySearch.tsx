@@ -45,7 +45,12 @@ export function LibrarySearch({ library, query, onQueryChange, onOpen, onOpenAll
     const timer = setTimeout(() => {
       // The same loader the dashboard passes, so a result ranks here exactly as
       // it would there — and so only the candidates' vectors are read.
-      searchMemory(library, trimmed, (ids) => repository.getEmbeddings(ids))
+      searchMemory(
+        library,
+        trimmed,
+        (ids) => repository.getEmbeddings(ids),
+        (score) => repository.scanPageText(score),
+      )
         .then((next) => {
           if (current) setResults(next);
         })

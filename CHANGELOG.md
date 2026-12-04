@@ -8,6 +8,18 @@ All notable changes to Recall are documented here. The format follows
 
 ### Added
 
+- **Search can read the text of the page, if you let it.** **Store the text of the
+  page**, off by default, keeps up to 20 KB of a captured page's readable text so that
+  a search finds the paragraph you remember rather than only the fields the page labels
+  itself with — the one thing search could not do before. The text lives in a store of
+  its own, is never rendered anywhere, lends nothing to tag suggestions and is left out
+  of the embedding; a match in it ranks below your own notes and is discounted on a
+  record nobody reviewed. It is also the setting with the loudest consequence in Recall,
+  so it says so where it is turned on: one paragraph of a page behind a login becomes
+  the whole of it, and it travels in every export from then on. Turning it off stops the
+  next capture; the settings page counts what earlier captures kept and offers to forget
+  all of it in a second, deliberate click. Walking 2000 stored bodies costs about 40 ms
+  and holds one of them at a time.
 - **Saving a link without opening it.** Right-click any link → **Save this link to
   Recall**. The record notes which site the link was found on, since a bare address is
   not much to recognise six months later.
